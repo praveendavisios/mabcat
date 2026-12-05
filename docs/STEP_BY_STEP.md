@@ -84,11 +84,22 @@ you'll type setup commands into it in step 6.
 
 ## Step 4: Start the MabixAI server so the robot can reach it
 
-In a second terminal, start the server the usual way, but listening on the network (`--host 0.0.0.0`):
+In a second terminal, get the server branch with the new voices (Pipecat, Kokoro, Indic Parler-TTS, the 5
+languages) and install its packages once:
 
 ```bash
 cd ~/Projects/Videos/ai\ video && . .venv/bin/activate
 ```
+
+```bash
+git fetch origin claude/friendly-bardeen-44kfct && git checkout claude/friendly-bardeen-44kfct
+```
+
+```bash
+pip install -r requirements-mabcat.txt
+```
+
+Then start it the usual way, but listening on the network (`--host 0.0.0.0`):
 
 ```bash
 uvicorn mabixai.backend.main:app --host 0.0.0.0 --port 8000
@@ -114,6 +125,25 @@ curl http://192.168.1.50:8000/healthz
 
 (Replace the IP with yours.) It must answer. Your phone on the same Wi-Fi should also open
 `http://192.168.1.50:8000/console/`.
+
+### Step 4b: Natural Hindi, Malayalam, Tamil and Kannada voices (once, then a third terminal)
+
+English uses Kokoro inside the server (its model downloads by itself the first time). The four Indian
+languages use **Indic Parler-TTS**, a separate small service on your RTX 5080. Follow aivideo
+`docs/mabcat/DEPLOYMENT.md`, section **A2** (accept the model's terms on Hugging Face, make its own venv,
+`hf auth login`), then start it in a third terminal:
+
+```bash
+cd ~/Projects/Videos/ai\ video && . ~/venvs/indic-tts/bin/activate
+```
+
+```bash
+uvicorn mabixai.tts_worker.parler_server:app --host 127.0.0.1 --port 8010
+```
+
+Check it in the teaching console: pick **മലയാളം — Malayalam**; under the box it should say
+"🔊 Indic Parler-TTS · Anjali". Connect, press **🔊 Test voice**. If it says Kokoro "approximate" or eSpeak,
+the service isn't running yet: the robot still talks, just with a less natural voice.
 
 ## Step 5: Create the student and register the robot in the portal
 
@@ -185,8 +215,8 @@ When you ask me for help, paste the monitor log from boot to the problem.
 ## Step 8: Tune it
 
 * `volume 0-100` changes at once; `micgain 0-37` after `reboot`.
-* `lang auto` lets the server detect the language; a fixed `lang ml` / `lang hi` is more accurate for a
-  child who mostly speaks one language.
+* `lang auto` lets the server detect the language; a fixed `lang ml` / `lang hi` / `lang ta` / `lang kn` /
+  `lang en` is more accurate for a child who mostly speaks one language.
 * `autolisten off` if you'd rather the child always taps to speak (good in noisy rooms).
 
 ---
@@ -194,26 +224,26 @@ When you ask me for help, paste the monitor log from boot to the problem.
 ## Step 9: What's left to finish MabCat (milestones)
 
 Each milestone works on its own; do them in this order. Server-side items are changes to the **aivideo**
-repo, which I can't push to from this session (see "Decisions" below).
+repo (branch `claude/friendly-bardeen-44kfct`).
 
 | # | Milestone | Where | What it gives you |
 |---|---|---|---|
 | **M1** | **Board bring-up**: steps 1–8 above | you, on the robot | Mab Cat teaching by voice in English and the languages the server already supports |
 | M2 | **Indic captions** | server + firmware | The server renders each caption line as a small image with a proper Indic font (correct letter shaping); the robot shows it. Malayalam, Hindi, Tamil, Kannada, ... readable on screen |
-| M3 | **Language registry + better Indic voices** | server | One table of supported languages (STT model, TTS voice, LLM prompt per language); Indic Parler-TTS or AI4Bharat voices for natural Malayalam/Hindi/Tamil speech; one setting per child |
-| M4 | **Mirror mode** | server | The `/console/` page shows the robot's live conversation (and can type to it); today the server only relays face expressions between connections |
+| ✅ M3 | **Language registry + better voices + Pipecat** | server (done, needs a listening test on your PC) | English, Hindi, Malayalam, Tamil, Kannada in one table; Kokoro for English, Indic Parler-TTS for the Indian languages; voice runs through a Pipecat pipeline (Silero VAD, interruption); console shows the voice |
+| ~~M4~~ | ~~Mirror mode~~ | not needed | You chose: the `/console/` page is its own AI chat teacher, not a mirror of the robot |
 | M5 | **Over-the-air updates** | firmware + server | New firmware from the portal over Wi-Fi; the board already has the two 6 MB slots for it |
 | M6 | **Setup without USB** | firmware | Phone setup (Bluetooth or the robot's own Wi-Fi hotspot) instead of the console |
 | M7 | **Production** | both | `wss://` with a real certificate (Caddy or a Cloudflare tunnel, see aivideo `DEPLOYMENT.md`, then `tls on`), token rotation policy, enclosure, battery, optional ear servos (the server already sends ear positions) |
 
-### Decisions I still need from you
+### Decisions made
 
-1. **aivideo access**: give this session push access to `praveendavisios/aivideo` (or let me open pull
-   requests there) so I can do M2–M4. Until then I can only change the `mabcat` repo.
-2. **Mirror mode** (M4): should the web console show and control the robot's live session? (yes/no)
-3. **Indic TTS** (M3): run it locally on your RTX 5080 (free, private, uses a few GB of GPU memory) or a cloud
-   API (simpler, costs per use)?
-4. **Launch languages**: which first? Suggested: English, Malayalam, Hindi, Tamil, Kannada.
+1. **aivideo access**: yes. Server work is on aivideo branch `claude/friendly-bardeen-44kfct`.
+2. **Web console**: an AI chat teacher of its own, no mirroring of the robot's conversation.
+3. **Voices**: free and local. Pipecat pipeline architecture; Kokoro for English; Indic Parler-TTS
+   (Apache-2.0) for Hindi, Malayalam, Tamil and Kannada because Kokoro has no voice for Malayalam, Tamil or
+   Kannada. No Piper voices.
+4. **Launch languages**: English, Malayalam, Hindi, Tamil, Kannada.
 
 ### Safety rules we keep
 
