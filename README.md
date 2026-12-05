@@ -8,5 +8,6 @@ answers by voice in their language.
 
 | | |
 |---|---|
+| [`docs/SESSION_HANDOFF.md`](docs/SESSION_HANDOFF.md) | **Coming back?** What we did, where we stopped, every command, and a prompt to paste into the next session |
 | [`docs/STEP_BY_STEP.md`](docs/STEP_BY_STEP.md) | **Start here:** flash the robot, connect it to the server, first lesson, remaining milestones |
 | [`firmware/`](firmware/README.md) | ESP-IDF firmware: build, flash, USB setup commands, source layout |
