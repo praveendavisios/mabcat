@@ -1,0 +1,227 @@
+# MabCat: step-by-step guide to finish the robot
+
+Your setup: Ubuntu PC with ESP-IDF 5.5 in `~/esp/esp-idf`, this repo in `~/Projects/robotics/mabcat`, the
+MabixAI server (repo `aivideo`) on the same PC, and the Waveshare ESP32-S3-Touch-LCD-4.3C on USB
+(`/dev/ttyACM0`).
+
+**Where you are:** ESP-IDF is installed and works. The firmware is written and builds cleanly (1.6 MB of a
+6 MB app slot). Next: put it on the board (steps 1–8), then the remaining milestones (step 9).
+
+---
+
+## Step 1: Get the firmware onto your PC
+
+The code is on the branch `claude/friendly-bardeen-44kfct`.
+
+```bash
+cd ~/Projects/robotics/mabcat
+```
+
+```bash
+git fetch origin claude/friendly-bardeen-44kfct
+```
+
+```bash
+git checkout claude/friendly-bardeen-44kfct
+```
+
+If `git checkout` complains about local changes, run `git status` and tell me what it shows; don't delete
+anything.
+
+## Step 2: Check the board with Waveshare's own example (once, 10 minutes)
+
+This proves the screen, touch, microphone and speaker work before MabCat's code is involved. Build it in its
+own folder, outside the MabCat repo:
+
+```bash
+cd ~/Projects/robotics && git clone https://github.com/waveshareteam/ESP32-S3-Touch-LCD-4.3C.git waveshare-4.3c
+```
+
+```bash
+cd ~/Projects/robotics/waveshare-4.3c/examples/esp-idf/11_speaker_microphone
+```
+
+```bash
+idf.py set-target esp32s3 && idf.py build && idf.py -p /dev/ttyACM0 flash monitor
+```
+
+Tap the red button on the screen, say something, and it plays your recording back. That's touch, mic and
+speaker all working. If the serial port is refused (`Permission denied`):
+
+```bash
+sudo usermod -aG dialout $USER
+```
+
+then log out and back in. If flashing cannot connect: hold **BOOT**, press **RESET**, release **BOOT**, and
+flash again. Leave the monitor with `Ctrl+]`.
+
+## Step 3: Build and flash MabCat
+
+```bash
+. ~/esp/esp-idf/export.sh
+```
+
+```bash
+cd ~/Projects/robotics/mabcat/firmware
+```
+
+```bash
+idf.py set-target esp32s3
+```
+
+```bash
+idf.py build
+```
+
+The first build downloads LVGL and two Espressif components (needs internet), then takes a few minutes.
+
+```bash
+idf.py -p /dev/ttyACM0 flash monitor
+```
+
+**Check:** the screen shows a sleeping cat and "Hi! I'm Mab Cat. Let's set me up." Keep the monitor open:
+you'll type setup commands into it in step 6.
+
+## Step 4: Start the MabixAI server so the robot can reach it
+
+In a second terminal, start the server the usual way, but listening on the network (`--host 0.0.0.0`):
+
+```bash
+cd ~/Projects/Videos/ai\ video && . .venv/bin/activate
+```
+
+```bash
+uvicorn mabixai.backend.main:app --host 0.0.0.0 --port 8000
+```
+
+(Use your aivideo folder if it's somewhere else.) Then find your PC's Wi-Fi/LAN IP address:
+
+```bash
+hostname -I
+```
+
+Use the first address, e.g. `192.168.1.50`. **Not** `0.0.0.0` or `127.0.0.1`: those only work on the PC itself.
+
+Allow the port through the firewall and check it from the PC:
+
+```bash
+sudo ufw allow 8000/tcp
+```
+
+```bash
+curl http://192.168.1.50:8000/healthz
+```
+
+(Replace the IP with yours.) It must answer. Your phone on the same Wi-Fi should also open
+`http://192.168.1.50:8000/console/`.
+
+## Step 5: Create the student and register the robot in the portal
+
+1. Open `http://192.168.1.50:8000/console/portal.html` and sign in (development: `admin@mabix.local` /
+   `admin`; better: a parent account).
+2. **Add child**: name, age, language, daily minutes. Then give **learning consent** and **voice consent**
+   for that child. Without voice consent the robot can't listen, only show quiz buttons.
+3. In **RoboCat devices**: device id `mabcat-001`, pick the child, click **Register**.
+4. Copy the **device token** (`mcd_...`). It's shown **only once**. Lost it? Use rotate token for that
+   device, which makes a new one.
+
+The token is the robot's own key. Never put your dashboard password or an admin key into the robot.
+
+### Optional: test the server first with the simulator (no board needed)
+
+```bash
+python mabixai/esp32-firmware/device_simulator.py --url ws://127.0.0.1:8000 --device mabcat-001 --token mcd_PASTE_TOKEN --say "Can you explain photosynthesis?"
+```
+
+It should print the teacher's reply and save the voice as `tts_1.wav`. If this fails, fix the server first:
+the robot uses exactly the same messages.
+
+## Step 6: Set up the robot (in the `idf.py monitor` window)
+
+At the `mabcat>` prompt type (with your values):
+
+```
+wifi "Your WiFi name" yourpassword
+server 192.168.1.50 8000
+device mabcat-001 mcd_PASTE_TOKEN
+reboot
+```
+
+* Wi-Fi must be **2.4 GHz**; the ESP32-S3 can't join 5 GHz-only networks.
+* Type `config` to check what's saved (the token is masked) and `help` for all commands.
+* Settings are kept when you reflash. `factory-reset yes` erases them.
+
+## Step 7: First lesson: what you should see
+
+1. "Connecting to Wi-Fi..." → "Wi-Fi OK ... Connecting to 192.168.1.50..." → "Signing in..."
+2. The cat wakes up and says **"Hi <name>! I'm Mab Cat. What would you like to learn today?"**
+3. After a question, it listens by itself (ears/face in listening mode and a green level bar). You can also
+   **tap the face** to talk.
+4. Speak; stop talking, and the server notices the end of the sentence. The face shows thinking, then Mab Cat
+   answers with its voice.
+5. Quizzes show up to 4 big answer buttons: tap one.
+6. **Tap while Mab Cat is speaking** to interrupt it and speak.
+
+In the monitor, `status` shows Wi-Fi, server, student, session and voice state.
+
+### If something is wrong
+
+| Screen / log says | Fix |
+|---|---|
+| "Setup needed" | Step 6 isn't complete: `config` shows what's missing. |
+| Wi-Fi keeps retrying, log says "no AP found (is it 2.4 GHz?)" or "wrong password?" | Check the name (quotes for spaces), password, and 2.4 GHz. |
+| "Server disconnected - reconnecting..." | Server not started with `--host 0.0.0.0`, wrong IP in `server`, or firewall (step 4). |
+| "Robot not accepted" | Wrong token or device id: rotate the token in the portal, then `device mabcat-001 <new token>` and `reboot`. |
+| "Who am I teaching?" / "No student for this robot" | Link a child to `mabcat-001` in the portal, or `student <student_id>`. |
+| "Parent consent needed" | Give learning consent in the portal, then tap the cat. |
+| "Voice is turned off" | Give voice consent in the portal, then `reboot`. |
+| No sound | `volume 80`; check the speaker is plugged into the board's speaker connector; step 2's example must play your recording back. |
+| It doesn't hear you / words are wrong | Speak 20–40 cm away. Try `micgain 36` then `reboot`. Set the child's language with `lang ml` (or `hi`, `ta`, ...) instead of `auto`. |
+| Captions say "(Mab Cat is speaking Malayalam)" | Expected for now: the robot's font is Latin only. Fixed in milestone M2 below. |
+| "That's all for today!" | The child's daily minutes are used up (change them in the portal). |
+
+When you ask me for help, paste the monitor log from boot to the problem.
+
+## Step 8: Tune it
+
+* `volume 0-100` changes at once; `micgain 0-37` after `reboot`.
+* `lang auto` lets the server detect the language; a fixed `lang ml` / `lang hi` is more accurate for a
+  child who mostly speaks one language.
+* `autolisten off` if you'd rather the child always taps to speak (good in noisy rooms).
+
+---
+
+## Step 9: What's left to finish MabCat (milestones)
+
+Each milestone works on its own; do them in this order. Server-side items are changes to the **aivideo**
+repo, which I can't push to from this session (see "Decisions" below).
+
+| # | Milestone | Where | What it gives you |
+|---|---|---|---|
+| **M1** | **Board bring-up**: steps 1–8 above | you, on the robot | Mab Cat teaching by voice in English and the languages the server already supports |
+| M2 | **Indic captions** | server + firmware | The server renders each caption line as a small image with a proper Indic font (correct letter shaping); the robot shows it. Malayalam, Hindi, Tamil, Kannada, ... readable on screen |
+| M3 | **Language registry + better Indic voices** | server | One table of supported languages (STT model, TTS voice, LLM prompt per language); Indic Parler-TTS or AI4Bharat voices for natural Malayalam/Hindi/Tamil speech; one setting per child |
+| M4 | **Mirror mode** | server | The `/console/` page shows the robot's live conversation (and can type to it); today the server only relays face expressions between connections |
+| M5 | **Over-the-air updates** | firmware + server | New firmware from the portal over Wi-Fi; the board already has the two 6 MB slots for it |
+| M6 | **Setup without USB** | firmware | Phone setup (Bluetooth or the robot's own Wi-Fi hotspot) instead of the console |
+| M7 | **Production** | both | `wss://` with a real certificate (Caddy or a Cloudflare tunnel, see aivideo `DEPLOYMENT.md`, then `tls on`), token rotation policy, enclosure, battery, optional ear servos (the server already sends ear positions) |
+
+### Decisions I still need from you
+
+1. **aivideo access**: give this session push access to `praveendavisios/aivideo` (or let me open pull
+   requests there) so I can do M2–M4. Until then I can only change the `mabcat` repo.
+2. **Mirror mode** (M4): should the web console show and control the robot's live session? (yes/no)
+3. **Indic TTS** (M3): run it locally on your RTX 5080 (free, private, uses a few GB of GPU memory) or a cloud
+   API (simpler, costs per use)?
+4. **Launch languages**: which first? Suggested: English, Malayalam, Hindi, Tamil, Kannada.
+
+### Safety rules we keep
+
+* Never put an admin key, dashboard password or any server secret in the firmware. Only the per-robot device
+  token, set over USB and stored on the robot.
+* Don't expose the development server to the internet without TLS and login: use `ws://` only on your home
+  or school LAN.
+* Don't `git reset --hard`, `git clean -fdx` or delete the ESP-IDF folder to remove the `-dirty` mark; it's
+  harmless.
+* Board pins come only from Waveshare's schematic and examples for this exact board (already done in
+  `firmware/components/`).
