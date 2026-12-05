@@ -130,8 +130,8 @@ curl http://192.168.1.50:8000/healthz
 
 English uses Kokoro inside the server (its model downloads by itself the first time). The four Indian
 languages use **Indic Parler-TTS**, a separate small service on your RTX 5080. Follow aivideo
-`docs/mabcat/DEPLOYMENT.md`, section **A2** (accept the model's terms on Hugging Face, make its own venv,
-`hf auth login`), then start it in a third terminal:
+`docs/mabcat/DEPLOYMENT.md`, section **A2** (accept the model's terms on Hugging Face, make its own
+**Python 3.12** venv with `uv`, since it can't install on 3.14, then `hf auth login`), then start it in a third terminal:
 
 ```bash
 cd ~/Projects/Videos/ai\ video && . ~/venvs/indic-tts/bin/activate
