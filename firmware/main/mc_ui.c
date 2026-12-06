@@ -20,6 +20,7 @@ static mc_ui_callbacks_t s_cb;
 static lv_obj_t *s_face;
 static lv_obj_t *s_status;
 static lv_obj_t *s_wifi;
+static lv_obj_t *s_lang;
 static lv_obj_t *s_caption_box;
 static lv_obj_t *s_caption;
 static lv_obj_t *s_quiz;
@@ -186,6 +187,11 @@ void mc_ui_init(const mc_ui_callbacks_t *cb)
     lv_obj_align(s_wifi, LV_ALIGN_TOP_RIGHT, -40, 14);
     lv_label_set_text(s_wifi, LV_SYMBOL_WIFI);
 
+    /* the language Mab Cat is speaking (changes when the child switches by voice) */
+    s_lang = label(scr, &lv_font_montserrat_20, C_MUTED);
+    lv_obj_align(s_lang, LV_ALIGN_TOP_RIGHT, -84, 16);
+    lv_label_set_text(s_lang, "");
+
     /* caption: bottom strip */
     s_caption_box = panel(scr, LV_OPA_80);
     lv_obj_set_size(s_caption_box, 740, LV_SIZE_CONTENT);
@@ -291,6 +297,18 @@ void mc_ui_set_status(const char *text)
     mc_ui_text_to_ascii(text, buf, sizeof(buf));
     LOCK();
     lv_label_set_text(s_status, buf);
+    UNLOCK();
+}
+
+void mc_ui_set_language(const char *code)
+{
+    char buf[8] = "";
+    for (int i = 0; code && code[i] && code[i] != '-' && i < 5; i++) { /* "ml-en" -> "ML" */
+        buf[i] = (char)(code[i] >= 'a' && code[i] <= 'z' ? code[i] - 32 : code[i]);
+        buf[i + 1] = 0;
+    }
+    LOCK();
+    lv_label_set_text(s_lang, buf);
     UNLOCK();
 }
 

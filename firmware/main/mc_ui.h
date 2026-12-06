@@ -26,6 +26,8 @@ void mc_ui_init(const mc_ui_callbacks_t *cb);
 void mc_ui_set_expression(mc_expr_t e);
 void mc_ui_set_status(const char *text);
 void mc_ui_set_wifi(bool connected, int rssi);
+/* Small language tag next to the Wi-Fi icon ("en" -> "EN"); NULL or "" hides it. */
+void mc_ui_set_language(const char *code);
 
 /* Bottom caption. Text the built-in font cannot show (Malayalam, Hindi, ...) is replaced by
  * `fallback` (e.g. "Speaking Malayalam"). NULL or "" hides the caption. */

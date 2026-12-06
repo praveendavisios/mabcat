@@ -63,9 +63,9 @@ reboot
 | `lang <code>` | Speech language hint: `auto` (default), `en`, `ml`, `hi`, `ta`, `kn`, ... |
 | `volume <0-100>` | Speaker volume (applied at once). |
 | `micgain <0-37>` | Microphone gain in dB (after reboot). |
-| `autolisten always\|question\|off` | When the microphone opens by itself. `always` (default): hands-free, after every reply and while the board is open; it rests after 2 minutes of silence (tap to wake). `question`: only after Mab Cat asks something. `off`: tap to talk. |
-| `bargein on\|off` | Experimental, off by default: talking over Mab Cat stops her (tapping her always does). |
-| `config` / `status` | Show settings (token masked) / Wi-Fi, server, session and board state. |
+| `autolisten always\|question\|off` | When the microphone opens by itself. `always` (default): hands-free, after every reply and while the board is open; after 2 minutes of silence she rests and wakes on "Hey Mab Cat" (or a tap). `question`: only after Mab Cat asks something. `off`: tap to talk. |
+| `bargein on\|off` | On by default: talking over Mab Cat stops her (tapping her always does). An echo canceller removes her own voice first. |
+| `config` / `status` | Show settings (token masked) / Wi-Fi, server, session, board, standby and echo canceller (delay, dB removed, CPU time). |
 | `mem` | Free memory: internal RAM, DMA and PSRAM (now, lowest since boot, largest block). |
 | `reboot` / `factory-reset yes` | Restart / erase all MabCat settings. |
 
@@ -80,13 +80,14 @@ never a dashboard password or admin key; if a robot is lost, rotate or delete it
 | `main/mc_app.c` | State machine: Wi-Fi → server → auth → session; handles every server message; tap-to-talk |
 | `main/mc_ws.c` | WebSocket client (reconnects, reassembles fragmented messages into PSRAM) |
 | `main/mc_proto.c` | 12-byte binary audio frame header `"MC" ver kind stream_id seq` (same as server `protocol.py`) |
-| `main/mc_audio.c` | Speaker playback (1 MB PSRAM buffer, 300 ms prebuffer) and 16 kHz mono mic capture in 100 ms frames |
+| `main/mc_audio.c` | Speaker playback (1 MB PSRAM buffer, 300 ms prebuffer, the speaker clock never stops) and 16 kHz mono mic capture in 100 ms frames, echo-cancelled; barge-in and standby events |
+| `main/mc_aec.c` | Echo canceller (bulk delay by cross-correlation + 256-tap NLMS, double-talk freeze), barge-in detector and standby voice gate; plain C, host-tested |
 | `main/mc_face.c`, `main/mc_ui.c` | The face (full size, and small for the board's top bar), status bar, captions, quiz buttons, "1+2=?" math button, mic level bar, full-screen notices |
 | `main/mc_board.c` | Mab Cat's board: writes the problem stroke by stroke, the child writes the answer with a finger, ✓/✗, hints, Yes/No, stars |
 | `main/mc_lesson.c` | The lesson board: a lesson step by step, a picture drawn shape by shape, words written in with the key words marked, Back / Again / Next, the questions to tap, ✓/✗, stars and confetti |
 | `main/mc_wifi.c`, `main/mc_config.c`, `main/mc_console.c` | Wi-Fi station, NVS settings, USB console commands |
 | `components/` | Board drivers from Waveshare's examples (Apache-2.0); see `components/README.md` |
-| `test/host/` | Host tests: `./test/host/run.sh [path/to/aivideo]` checks the frame format against the server code |
+| `test/host/` | Host tests: `./test/host/run.sh [path/to/aivideo]` checks the frame format against the server code and runs the echo canceller test (simulated voices, echo path, a child talking over her) |
 | `test/host/board_sim/` | The boards on your PC: the real `mc_board.c`, `mc_lesson.c` + `mc_face.c` on LVGL, played against the server code, with screenshots (see its README) |
 
 ## Math board
@@ -119,20 +120,46 @@ Telugu the board shows the picture and "Mab Cat is saying this in Malayalam", an
 Protocol: aivideo `docs/mabcat/WEBSOCKET_PROTOCOL.md` section 8. The robot tells the server it has the lesson
 board (`features: ["board", "teach"]`); older firmware gets the spoken lesson.
 
-## Listening and barge-in
+## Listening, barge-in and standby
 
 Hands-free (`autolisten always`, the default) the microphone opens after every reply and stays open; the
-server's voice detector splits what the child says into utterances. It rests after 2 minutes with nobody
-talking; tap Mab Cat to wake it, or tap while it listens to pause it.
+server's voice detector splits what the child says into utterances.
 
-Audio is half duplex: the microphone stream is off while Mab Cat speaks, so the server never hears her own
-voice. Tapping her while she speaks always stops her and listens (touch barge-in). Voice barge-in
-(`bargein on`) is experimental: this board gives no echo reference we can rely on (ES7210 with two mics, the
-speaker centimetres away), so while she speaks the robot compares the mic level with the level of what it
-is playing, learns how loud her echo is, and stops her only when the mic is clearly louder for 0.3 s; the
-child's first words are kept and sent. Speak up, close to the robot; turn it off if she stops by herself.
+**Standby and "Hey Mab Cat".** After 2 minutes with nobody talking she rests (sleepy face, "Resting - say
+"Hey Mab Cat" or tap me") and tells the server `{"type":"standby","on":true}`. The microphone stream stays
+off; a voice gate on the robot watches the level against the room's noise floor (learned while it is
+quiet). When someone talks for 0.2 s the robot opens the stream, sending the last 0.3 s it kept so the
+wake phrase is not cut. The server transcribes it without storing anything and answers `wake` (the phrase
+was there: she is awake and answers what came after it, e.g. "Hey Mab Cat, can we start today's lesson?")
+or `standby_ignored` (back to resting). After four voices in a row without the wake phrase (a TV, grown-ups
+talking) the gate rests for 30 s. A tap always wakes her. The wake phrase is checked on the server in all
+six languages; there is no wake-word model on the robot yet (see `docs/VOICE_FIRST.md` in aivideo).
+
+**Barge-in.** The microphone stream is off while Mab Cat speaks (half duplex), but the robot keeps
+listening for the child. Tapping her always stops her (touch barge-in). Voice barge-in (`bargein on`, now
+the default) works on her echo-cancelled signal (`main/mc_aec.c`):
+
+* The speaker never stops its clock: silence is written between replies, so what she plays stays a fixed
+  number of samples ahead of the microphones (they share one I2S bus). Every chunk written to the speaker is
+  the canceller's reference.
+* The bulk delay (I2S buffers + air, 0-200 ms) is found by cross-correlation; a 256-tap NLMS filter after
+  it (16 ms) learns her echo and subtracts it. While the child talks over her the filter stops learning.
+* Barge-in fires when the residual is clearly louder than what her echo leaves (and the canceller saw
+  double talk) in 3 of 4 frames of 100 ms. Those frames are sent first when the stream opens, so the
+  child's first words reach the server. The `interrupt` message carries `reason` (`voice`/`touch`) and
+  `played_ms`, so the server knows which sentences she did not get to say (and says them if the
+  interruption was only a cough).
+* After every reply the console log shows `echo canceller: delay X ms, Y dB removed, Z us per 100 ms`
+  (`status` shows the same). Host test with simulated voices: `test/host/run.sh` (results in
+  `docs/VOICE_FIRST.md` of aivideo). A speaker driven into distortion leaves echo the filter cannot
+  remove: if she stops by herself, lower `volume` or turn `bargein off`.
+
 Both codecs share one I2S bus, so speaker and microphone both run at 16 kHz (the firmware asks the server
 for 16 kHz TTS).
+
+**Language.** The small tag next to the Wi-Fi icon shows the language she speaks (EN, ML, HI, TA, KN, TE).
+When the child switches by voice ("can you speak Malayalam?") the server sends `language_changed` and the
+tag and status line change; the lesson stays where it was.
 
 ## Known limits (next milestones, see `../docs/STEP_BY_STEP.md`)
 

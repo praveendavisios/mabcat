@@ -1,4 +1,5 @@
 #include "mc_audio.h"
+#include "mc_aec.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -20,14 +21,11 @@ static const char *TAG = "mc_audio";
 #define CHUNK_SAMPLES    320                                          /* 20 ms */
 #define PUSH_CHUNK_BYTES 1024
 #define MIC_QUEUE_LEN    8                                            /* 800 ms of frames */
-/* frames in the queue + one being sent + one being filled */
-#define MIC_SLOTS        (MIC_QUEUE_LEN + 2)
-/* voice barge-in */
-#define BARGE_MIN_RMS    900      /* about -31 dBFS: quieter than this is never the child talking over her */
-#define BARGE_RATIO      2.5f     /* mic must be this many times louder than her learned echo */
-#define BARGE_FRAMES     3        /* for 300 ms */
-#define BARGE_LEARN      5        /* first 500 ms of her speech: only learn the echo */
-#define BARGE_HOLD_US    1500000  /* keep the loud frames this long for the mic stream */
+#define HELD_MAX         5                                            /* frames kept while the stream is off */
+/* frames in the queue + one being sent + one being filled, and the frames kept while the stream is off */
+#define MIC_SLOTS        (MIC_QUEUE_LEN + 2 + HELD_MAX)
+#define HELD_US          1500000  /* kept frames are sent if the stream opens within this time of the event */
+#define TX_DMA_MS        90       /* I2S TX DMA (6 x 240 frames): written but not yet heard */
 
 static esp_codec_dev_handle_t s_play;
 static esp_codec_dev_handle_t s_rec;
@@ -54,12 +52,20 @@ static int16_t *s_mic_slots;              /* MIC_SLOTS frames, PSRAM */
 static uint32_t s_mic_slot_next;
 static uint32_t s_mic_dropped;
 
-/* voice barge-in */
+/* echo canceller, barge-in and standby */
+static mc_aec_t *s_aec;
+static mc_barge_t s_barge;
 static volatile bool s_barge_on;
-static volatile int s_play_rms;           /* level of what is playing (peak-hold, 0-32767) */
-static int16_t *volatile s_held[BARGE_FRAMES];
-static volatile int s_held_n;
-static volatile int64_t s_held_at_us;
+static volatile bool s_standby;
+static volatile bool s_aec_relearn;       /* volume changed: learn her echo level again */
+static volatile bool s_mic_start;         /* the stream was switched on: send the kept frames first */
+static int16_t *s_hist[HELD_MAX];         /* the last frames while the stream is off (0: newest) */
+static int s_hist_n;
+static volatile int s_send_n;             /* how many of them to send (set at a barge-in / voice event) */
+static volatile int64_t s_send_at_us;
+static volatile uint32_t s_played;        /* samples of the current reply written to the speaker */
+static volatile int s_aec_us;             /* processing time of the last 100 ms frame */
+static int16_t s_silence[CHUNK_SAMPLES];
 
 static void emit(mc_audio_event_t ev, uint32_t sid)
 {
@@ -77,6 +83,22 @@ static void drain_buffer(void)
     }
 }
 
+/* Write mono samples to both I2S slots. Every sample that reaches the speaker, silence included, is also
+ * given to the echo canceller, so the speaker and the microphones stay in step. */
+static void write_out(const int16_t *mono, int16_t *stereo, size_t samples)
+{
+    for (size_t i = 0; i < samples; i++) {
+        stereo[2 * i] = mono[i];
+        stereo[2 * i + 1] = mono[i];
+    }
+    if (s_aec) {
+        mc_aec_ref(s_aec, mono, samples);
+    }
+    if (esp_codec_dev_write(s_play, stereo, (int)(samples * 2 * sizeof(int16_t))) != ESP_CODEC_DEV_OK) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+}
+
 static void play_task(void *arg)
 {
     (void)arg;
@@ -86,17 +108,16 @@ static void play_task(void *arg)
     uint32_t playing_stream = 0;
     size_t carry = 0; /* odd byte left over from a short read */
 
+    /* The speaker clock never stops: between replies we write silence (paced by the I2S DMA, 20 ms a chunk).
+     * The old way (sleep until there is audio) let the DMA run dry, which shifts the echo by a random amount. */
     for (;;) {
-        if (!s_playing) {
-            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));
-        }
         if (s_flush_done != s_flush_gen) {
             uint32_t gen = s_flush_gen;
             drain_buffer();
-            vTaskDelay(pdMS_TO_TICKS(30)); /* a frame may still be in flight from the network task */
+            write_out(s_silence, stereo, CHUNK_SAMPLES); /* a frame may still be in flight from the network task */
+            write_out(s_silence, stereo, CHUNK_SAMPLES);
             drain_buffer();
             carry = 0;
-            s_play_rms = 0;
             s_flush_done = gen;
             if (s_playing) {
                 s_playing = false;
@@ -108,15 +129,17 @@ static void play_task(void *arg)
         if (!s_playing) {
             if (s_stream && (avail >= PREBUFFER_BYTES || (s_stream_ended && avail > 0))) {
                 s_playing = true;
+                s_played = 0;
                 playing_stream = s_stream;
                 emit(MC_AUDIO_EV_PLAYBACK_STARTED, playing_stream);
-            } else if (s_stream && s_stream_ended && avail == 0) {
-                /* stream ended without any audio (e.g. TTS error) */
-                uint32_t sid = s_stream;
-                s_stream = 0;
-                emit(MC_AUDIO_EV_PLAYBACK_FINISHED, sid);
-                continue;
             } else {
+                if (s_stream && s_stream_ended && avail == 0) {
+                    /* stream ended without any audio (e.g. TTS error) */
+                    uint32_t sid = s_stream;
+                    s_stream = 0;
+                    emit(MC_AUDIO_EV_PLAYBACK_FINISHED, sid);
+                }
+                write_out(s_silence, stereo, CHUNK_SAMPLES);
                 continue;
             }
         }
@@ -125,28 +148,21 @@ static void play_task(void *arg)
         size_t samples = n / 2;
         carry = n % 2;
         if (samples > 0) {
-            int64_t acc = 0;
-            for (size_t i = 0; i < samples; i++) {
-                stereo[2 * i] = mono[i];
-                stereo[2 * i + 1] = mono[i];
-                acc += (int32_t)mono[i] * mono[i];
-            }
-            int rms = (int)sqrtf((float)acc / (float)samples);
-            int held = s_play_rms * 7 / 8; /* falls ~1 dB per 20 ms: covers the echo's delay and tail */
-            s_play_rms = rms > held ? rms : held;
+            uint8_t odd = ((uint8_t *)mono)[n - 1];
+            write_out(mono, stereo, samples);
+            s_played += samples;
             if (carry) {
-                ((uint8_t *)mono)[0] = ((uint8_t *)mono)[n - 1];
+                ((uint8_t *)mono)[0] = odd;
             }
-            esp_codec_dev_write(s_play, stereo, (int)(samples * 2 * sizeof(int16_t)));
         } else if (s_stream_ended && xStreamBufferBytesAvailable(s_sb) == 0) {
-            s_play_rms = 0;
             s_playing = false;
             if (s_stream == playing_stream) {
                 s_stream = 0;
             }
             emit(MC_AUDIO_EV_PLAYBACK_FINISHED, playing_stream);
+            write_out(s_silence, stereo, CHUNK_SAMPLES);
         } else {
-            s_play_rms = s_play_rms * 7 / 8; /* network underrun: the I2S driver outputs silence */
+            write_out(s_silence, stereo, CHUNK_SAMPLES); /* network underrun: what the speaker hears */
         }
     }
 }
@@ -208,14 +224,40 @@ bool mc_audio_playing(void)
     return s_playing;
 }
 
+uint32_t mc_audio_played_ms(void)
+{
+    uint32_t ms = s_played * 1000u / MC_AUDIO_SAMPLE_RATE;
+    return ms > TX_DMA_MS ? ms - TX_DMA_MS : 0;
+}
+
 void mc_audio_set_volume(int volume)
 {
     if (s_play) {
         esp_codec_dev_set_out_vol(s_play, volume);
+        s_aec_relearn = true; /* her echo is louder or softer now */
     }
 }
 
 /* ------------------------------------------------------------------ capture */
+
+/* Queue the frames kept while the stream was off (oldest first): the start of the child's words. */
+static void send_kept(void)
+{
+    int n = s_send_n;
+    s_send_n = 0;
+    if (n <= 0 || esp_timer_get_time() - s_send_at_us > HELD_US) {
+        return;
+    }
+    if (n > s_hist_n) {
+        n = s_hist_n;
+    }
+    for (int i = n - 1; i >= 0; i--) {
+        int16_t *f = s_hist[i];
+        if (xQueueSend(s_mic_q, &f, 0) != pdTRUE) {
+            s_mic_dropped++;
+        }
+    }
+}
 
 static void mic_task(void *arg)
 {
@@ -226,16 +268,38 @@ static void mic_task(void *arg)
     int16_t *frame = s_mic_slots;
     int peak = 0;
     int64_t acc = 0;
-    float echo_k = 1.0f; /* her echo at the mic / her playback level, learned while she talks alone */
-    int loud = 0, spoken = 0;
+    float x_peak = 0;
+    int dt_chunks = 0;
+    int64_t busy_us = 0;
+    bool was_playing = false;
+    uint32_t delay_seen = 0;
     for (;;) {
         if (esp_codec_dev_read(s_rec, stereo, CHUNK_SAMPLES * 2 * sizeof(int16_t)) != ESP_CODEC_DEV_OK) {
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
+        int16_t *chunk = frame + filled;
         for (int i = 0; i < CHUNK_SAMPLES; i++) {
-            int v = ((int)stereo[2 * i] + (int)stereo[2 * i + 1]) / 2; /* MIC1 + MIC2 -> mono */
-            frame[filled + i] = (int16_t)v;
+            chunk[i] = (int16_t)(((int)stereo[2 * i] + (int)stereo[2 * i + 1]) / 2); /* MIC1 + MIC2 -> mono */
+        }
+        if (s_aec_relearn) {
+            s_aec_relearn = false;
+            mc_aec_relearn(s_aec);
+            mc_barge_relearn(&s_barge);
+        }
+        /* her echo out (in place); the delay search and filter keep learning whenever she talks */
+        int64_t t0 = esp_timer_get_time();
+        mc_aec_stat_t st;
+        mc_aec_process(s_aec, chunk, chunk, CHUNK_SAMPLES, true, &st);
+        busy_us += esp_timer_get_time() - t0;
+        if (s_aec->delay_changes != delay_seen) { /* the residual changes: barge-in learns her echo again */
+            delay_seen = s_aec->delay_changes;
+            mc_barge_relearn(&s_barge);
+        }
+        x_peak = fmaxf(x_peak, st.x_hold);
+        dt_chunks += st.dt;
+        for (int i = 0; i < CHUNK_SAMPLES; i++) {
+            int v = chunk[i];
             int a = abs(v);
             if (a > peak) {
                 peak = a;
@@ -246,42 +310,58 @@ static void mic_task(void *arg)
         if (filled < MC_MIC_FRAME_SAMPLES) {
             continue;
         }
+        /* a 100 ms frame */
         s_mic_level = peak * 100 / 32768;
-        int rms = (int)sqrtf((float)acc / MC_MIC_FRAME_SAMPLES);
+        float rms = sqrtf((float)acc / MC_MIC_FRAME_SAMPLES);
+        s_aec_us = (int)busy_us;
         peak = 0;
         acc = 0;
         filled = 0;
-        bool keep = false;
-        if (s_barge_on && s_playing && !s_mic_on) {
-            int out = s_play_rms;
-            float threshold = fmaxf(BARGE_MIN_RMS, BARGE_RATIO * echo_k * (float)out);
-            if (++spoken > BARGE_LEARN && rms > threshold) {
-                s_held[loud] = frame; /* keep it: the start of the child's words */
-                keep = true;
-                if (++loud >= BARGE_FRAMES) {
-                    s_held_n = loud;
-                    s_held_at_us = esp_timer_get_time();
-                    loud = 0;
-                    spoken = 0;
-                    emit(MC_AUDIO_EV_BARGE_IN, s_stream);
-                }
-            } else {
-                loud = 0;
-                if (out > 300) {
-                    echo_k = fminf(20.0f, fmaxf(0.05f, 0.8f * echo_k + 0.2f * (float)rms / (float)out));
-                }
-            }
-        } else {
-            loud = 0;
-            spoken = 0;
+        busy_us = 0;
+        bool playing = s_playing;
+        if (playing && !was_playing) {
+            mc_barge_stream_start(&s_barge);
         }
+        was_playing = playing;
+        bool keep = false;
         if (s_mic_on) {
+            if (s_mic_start) {
+                s_mic_start = false;
+                send_kept();
+            }
+            s_hist_n = 0;
             if (xQueueSend(s_mic_q, &frame, 0) == pdTRUE) {
                 keep = true;
             } else {
                 s_mic_dropped++; /* sender is behind (slow network): drop this frame */
             }
+        } else {
+            /* keep the last frames: a barge-in or a wake word starts before we know it */
+            memmove(s_hist + 1, s_hist, (HELD_MAX - 1) * sizeof(s_hist[0]));
+            s_hist[0] = frame;
+            if (s_hist_n < HELD_MAX) {
+                s_hist_n++;
+            }
+            keep = true;
+            if (s_send_n > 0 && s_send_n < HELD_MAX) {
+                s_send_n++; /* an event is waiting for the stream: this frame belongs to it too */
+            }
+            if (playing) {
+                if (s_barge_on && mc_barge_frame(&s_barge, rms, x_peak, dt_chunks) == MC_BARGE_FIRE) {
+                    s_send_n = s_barge.span;
+                    s_send_at_us = esp_timer_get_time();
+                    emit(MC_AUDIO_EV_BARGE_IN, s_stream);
+                }
+            } else if (x_peak < 100) { /* nobody plays and her echo has died away */
+                if (mc_barge_idle(&s_barge, rms) && s_standby) {
+                    s_send_n = s_barge.span;
+                    s_send_at_us = esp_timer_get_time();
+                    emit(MC_AUDIO_EV_VOICE, 0);
+                }
+            }
         }
+        x_peak = 0;
+        dt_chunks = 0;
         if (keep) { /* the next frame goes into a fresh slot */
             s_mic_slot_next = (s_mic_slot_next + 1) % MIC_SLOTS;
         }
@@ -307,14 +387,9 @@ void mc_audio_mic_stream(bool on)
         ESP_LOGW(TAG, "%lu microphone frames dropped (network too slow)", (unsigned long)s_mic_dropped);
         s_mic_dropped = 0;
     }
-    if (on && !s_mic_on && s_held_n > 0 && esp_timer_get_time() - s_held_at_us < BARGE_HOLD_US) {
-        /* the child's first words, heard while Mab Cat was still talking (in the order they came) */
-        for (int i = 0; i < s_held_n && i < BARGE_FRAMES; i++) {
-            int16_t *f = s_held[i];
-            xQueueSend(s_mic_q, &f, 0);
-        }
+    if (on && !s_mic_on) {
+        s_mic_start = true; /* the microphone task sends the kept frames first (the child's first words) */
     }
-    s_held_n = 0;
     s_mic_on = on;
     if (!on) {
         xQueueReset(s_mic_q);
@@ -324,6 +399,24 @@ void mc_audio_mic_stream(bool on)
 void mc_audio_barge_in(bool on)
 {
     s_barge_on = on;
+}
+
+void mc_audio_standby(bool on)
+{
+    s_standby = on;
+}
+
+void mc_audio_aec_info(int *delay_ms, float *erle_db, int *us_per_frame)
+{
+    if (delay_ms) {
+        *delay_ms = s_aec && s_aec->delay >= 0 ? s_aec->delay * 1000 / MC_AUDIO_SAMPLE_RATE : -1;
+    }
+    if (erle_db) {
+        *erle_db = s_aec ? mc_aec_erle_db(s_aec) : 0;
+    }
+    if (us_per_frame) {
+        *us_per_frame = s_aec_us;
+    }
 }
 
 int mc_audio_mic_level(void)
@@ -360,15 +453,24 @@ esp_err_t mc_audio_init(int volume, int mic_gain_db, mc_audio_event_cb_t ev_cb, 
     uint8_t *sb_storage = heap_caps_malloc(PLAY_BUF_BYTES + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     s_mic_slots = heap_caps_malloc(MIC_SLOTS * MC_MIC_FRAME_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     uint8_t *q_storage = heap_caps_malloc(MIC_QUEUE_LEN * sizeof(int16_t *), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (!sb_storage || !s_mic_slots || !q_storage) {
+    /* the echo filter runs 16000 times a second: internal RAM if there is room (~40 KB), else PSRAM */
+    s_aec = heap_caps_malloc(sizeof(mc_aec_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    bool aec_internal = s_aec != NULL;
+    if (!s_aec) {
+        s_aec = heap_caps_malloc(sizeof(mc_aec_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
+    if (!sb_storage || !s_mic_slots || !q_storage || !s_aec) {
         return ESP_ERR_NO_MEM;
     }
+    mc_aec_init(s_aec);
+    mc_barge_init(&s_barge);
+    ESP_LOGI(TAG, "echo canceller: %u bytes in %s RAM", (unsigned)sizeof(mc_aec_t), aec_internal ? "internal" : "PSRAM");
     s_sb = xStreamBufferCreateStatic(PLAY_BUF_BYTES, 1, sb_storage, &s_sb_struct);
     s_mic_q = xQueueCreateStatic(MIC_QUEUE_LEN, sizeof(int16_t *), q_storage, &s_mic_q_struct);
 
     /* LVGL runs on core 1; keep audio on core 0 with Wi-Fi. */
     xTaskCreatePinnedToCore(play_task, "mc_play", 4096, NULL, 7, &s_play_task, 0);
-    xTaskCreatePinnedToCore(mic_task, "mc_mic", 4096, NULL, 6, NULL, 0);
+    xTaskCreatePinnedToCore(mic_task, "mc_mic", 6144, NULL, 6, NULL, 0);
     xTaskCreatePinnedToCore(mic_tx_task, "mc_mic_tx", 4096, NULL, 5, NULL, 0);
     ESP_LOGI(TAG, "audio ready: 16 kHz, volume %d, mic gain %d dB", volume, mic_gain_db);
     return ESP_OK;

@@ -33,6 +33,7 @@ static const char *TAG = "mc_app";
 #define TEACH_AFTER_VOICE_MS 1200    /* lesson board: next step this long after Mab Cat has said one */
 #define TEACH_DONE_MS        3500    /* ...the done screen stays a little longer (teaching every lesson) */
 #define TEACH_VOICE_WAIT_MS  20000   /* go on even if Mab Cat's voice never comes */
+#define STANDBY_LISTEN_MS    7000    /* standby: a voice opened the microphone; give up if no words come */
 
 /* ------------------------------------------------------------------ state */
 
@@ -73,6 +74,7 @@ typedef enum {
     EV_BARGE_IN,       /* the child talked over Mab Cat (voice barge-in) */
     EV_LESSON,         /* a button on the lesson board; arg: mc_lesson_action_t */
     EV_LEARN,          /* the Learn button on the face screen */
+    EV_VOICE,          /* standby: someone started talking */
 } ev_type_t;
 
 typedef struct {
@@ -110,6 +112,10 @@ static int64_t s_listen_deadline_us;
 static uint32_t s_tts_stream;
 static bool s_expect_answer;     /* the last thing Mab Cat said was a question */
 static char s_speech_lang[12] = "en";
+static bool s_standby;           /* resting: the server answers only "Hey Mab Cat" */
+static bool s_lesson_paused;     /* the child said "wait": the lesson waits for "continue" */
+static int s_wake_misses;        /* voices in standby that were not the wake phrase */
+static int64_t s_voice_mute_until_us; /* standby: many voices without the wake phrase (a TV): rest longer */
 
 /* quiz */
 static cJSON *s_quiz_options;
@@ -187,6 +193,34 @@ static void send_type(const char *type)
     cJSON *o = cJSON_CreateObject();
     cJSON_AddStringToObject(o, "type", type);
     send_json(o);
+}
+
+/* The child stopped Mab Cat: by voice or touch, and how much of her reply they heard (the server keeps the
+ * rest, to say it if this was a false alarm, and holds the lesson step). */
+static void send_interrupt(const char *reason)
+{
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "type", "interrupt");
+    cJSON_AddStringToObject(o, "reason", reason);
+    cJSON_AddNumberToObject(o, "played_ms", mc_audio_played_ms());
+    send_json(o);
+}
+
+/* Resting: only "Hey Mab Cat" (or a tap) wakes her. The robot opens the microphone when a voice starts. */
+static void set_standby(bool on)
+{
+    if (s_standby == on) {
+        return;
+    }
+    s_standby = on;
+    s_wake_misses = 0;
+    mc_audio_standby(on);
+    if (s_authed) {
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "type", "standby");
+        cJSON_AddBoolToObject(o, "on", on);
+        send_json(o);
+    }
 }
 
 static const char *lang_name(const char *code)
@@ -317,6 +351,14 @@ static void go_ready(const char *status)
     mc_ui_set_status(status ? status : "Tap me to talk");
 }
 
+static void go_standby(void)
+{
+    set_standby(true);
+    set_state(ST_READY);
+    mc_ui_set_expression(MC_EXPR_SLEEPING);
+    mc_ui_set_status("Resting - say \"Hey Mab Cat\" or tap me");
+}
+
 static void start_listening(void)
 {
     if (!s_session) {
@@ -400,7 +442,7 @@ static void board_submit(void)
     }
     if (s_state == ST_SPEAKING) { /* answering while Mab Cat still talks: stop talking */
         mc_audio_play_stop();
-        send_type("interrupt");
+        send_interrupt("touch");
     }
     stop_listening(false);
     int sent = s_authed && s_session ? mc_ws_send_text(json, 2000) : -1;
@@ -453,6 +495,9 @@ static void reset_session(void)
 {
     stop_listening(false);
     mc_audio_play_stop();
+    s_standby = false;
+    mc_audio_standby(false);
+    s_lesson_paused = false;
     s_authed = false;
     s_session = false;
     s_audio_ready = false;
@@ -497,11 +542,16 @@ static void teach_next_soon(int ms)
     }
 }
 
-static void teach_send(const char *type)
+/* auto: the step timer, not a tap. The server holds it while the lesson waits (paused, interrupted, or
+ * asking "shall we go on?") and answers teach_held. */
+static void teach_send(const char *type, bool auto_next)
 {
     cJSON *o = cJSON_CreateObject();
     cJSON_AddStringToObject(o, "type", type);
     cJSON_AddNumberToObject(o, "step", mc_lesson_step()); /* a late "next" for a step already left is ignored */
+    if (auto_next) {
+        cJSON_AddBoolToObject(o, "auto", true);
+    }
     send_json(o);
 }
 
@@ -519,8 +569,8 @@ static void teach_tick(int64_t now)
         return;
     }
     teach_forget();
-    if (mc_lesson_auto_next() && s_session) {
-        teach_send("teach_next");
+    if (mc_lesson_auto_next() && s_session && !s_lesson_paused) {
+        teach_send("teach_next", true);
     }
 }
 
@@ -536,7 +586,8 @@ static void lesson_action(mc_lesson_action_t a)
     }
     stop_listening(false);
     static const char *const TYPES[] = {"teach_next", "teach_back", "teach_repeat", "teach_close"};
-    teach_send(TYPES[a]);
+    s_lesson_paused = false; /* a tap on the board goes on */
+    teach_send(TYPES[a], false);
     if (a == MC_LESSON_CLOSE) {
         mc_lesson_close();
     }
@@ -551,7 +602,7 @@ static void learn_start(void)
     stop_listening(false);
     if (s_state == ST_SPEAKING) {
         mc_audio_play_stop();
-        send_type("interrupt");
+        send_interrupt("touch");
     }
     send_type("start_lesson"); /* no lesson named: the next one in the child's curriculum */
     set_state(ST_THINKING);
@@ -698,6 +749,9 @@ static void handle_msg(const cJSON *m)
         on_connected(m);
     } else if (!strcmp(t, "session_started")) {
         s_session = true;
+        s_standby = false; /* a new session starts awake (the server's voice pipeline is new too) */
+        mc_audio_standby(false);
+        s_lesson_paused = false;
         const char *name = jstr(m, "student");
         snprintf(s_student_name, sizeof(s_student_name), "%s", name ? name : "");
         set_state(ST_THINKING); /* the greeting follows */
@@ -705,6 +759,11 @@ static void handle_msg(const cJSON *m)
         snprintf(st, sizeof(st), "Hi %s!", s_student_name);
         mc_ui_set_status(st);
         mc_ui_set_math_button(true);
+        const char *lang = jstr(m, "language");
+        if (lang) {
+            snprintf(s_speech_lang, sizeof(s_speech_lang), "%s", lang);
+            mc_ui_set_language(lang);
+        }
     } else if (!strcmp(t, "teach_show")) {
         board_forget();
         mc_board_reset();
@@ -713,7 +772,54 @@ static void handle_msg(const cJSON *m)
         teach_arm();
     } else if (!strcmp(t, "teach_close")) {
         teach_forget();
+        s_lesson_paused = false;
         mc_lesson_close();
+    } else if (!strcmp(t, "teach_held")) {
+        teach_forget(); /* the lesson waits for the child ("continue", or a tap on the board) */
+    } else if (!strcmp(t, "lesson_paused")) {
+        teach_forget();
+        s_lesson_paused = true;
+        mc_ui_set_status("Paused - say \"continue\" when you're ready");
+    } else if (!strcmp(t, "lesson_resumed")) {
+        s_lesson_paused = false; /* the step comes again (teach_show) */
+    } else if (!strcmp(t, "language_changed")) {
+        const char *lang = jstr(m, "language");
+        const char *name = jstr(m, "name");
+        if (lang) {
+            snprintf(s_speech_lang, sizeof(s_speech_lang), "%s", lang);
+            mc_ui_set_language(lang);
+        }
+        char st[96];
+        snprintf(st, sizeof(st), "Now speaking %s", name ? name : (lang ? lang : ""));
+        mc_ui_set_status(st);
+        ESP_LOGI(TAG, "language -> %s (%s)", lang ? lang : "?", jstr(m, "reason") ? jstr(m, "reason") : "");
+    } else if (!strcmp(t, "wake")) {
+        /* "Hey Mab Cat": awake again, and still listening (she answers what came after the wake phrase) */
+        s_standby = false;
+        s_wake_misses = 0;
+        mc_audio_standby(false);
+        mc_ui_set_expression(MC_EXPR_HAPPY);
+        mc_ui_set_status("Yes? I'm listening...");
+        if (s_state == ST_LISTENING) {
+            s_listen_deadline_us = now_us() + (int64_t)LISTEN_IDLE_MS * 1000;
+        }
+    } else if (!strcmp(t, "standby_ignored")) {
+        /* a voice, but not the wake phrase: rest again */
+        if (s_standby && s_state == ST_LISTENING) {
+            stop_listening(false);
+            if (++s_wake_misses >= 4) { /* talk that is not for her (TV, grown-ups): stop opening the mic for a while */
+                s_wake_misses = 0;
+                s_voice_mute_until_us = now_us() + 30 * 1000000LL;
+            }
+            go_standby();
+        }
+    } else if (!strcmp(t, "standby")) {
+        ESP_LOGI(TAG, "server: standby %s", cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(m, "on")) ? "on" : "off");
+    } else if (!strcmp(t, "speech_resumed")) {
+        mc_ui_set_status("Let me go on..."); /* nothing was said after the interruption */
+    } else if (!strcmp(t, "interrupt_ack")) {
+        ESP_LOGI(TAG, "interrupted (%s): %d sentence(s) kept", jstr(m, "reason") ? jstr(m, "reason") : "",
+                 (int)jnum(m, "unsaid_sentences", 0));
     } else if (!strcmp(t, "curriculum_changed")) {
         ESP_LOGI(TAG, "lessons %s: %s", jstr(m, "action") ? jstr(m, "action") : "changed",
                  jstr(m, "curriculum_id") ? jstr(m, "curriculum_id") : "");
@@ -773,7 +879,10 @@ static void handle_msg(const cJSON *m)
     } else if (!strcmp(t, "tts_audio_start")) {
         /* audio was already started in the network task (see ws_on_text) */
         s_tts_stream = (uint32_t)jnum(m, "stream_id", 0);
-        stop_listening(false); /* half duplex: never record our own voice */
+        stop_listening(false); /* half duplex: the microphone stream pauses; the echo canceller listens for barge-in */
+        if (s_standby) {
+            set_standby(false); /* she was woken (by the wake phrase or the dashboard) */
+        }
         set_state(ST_SPEAKING);
     } else if (!strcmp(t, "tts_sentence")) {
         const char *lang = jstr(m, "language");
@@ -867,16 +976,22 @@ static void on_tap(void)
 {
     switch (s_state) {
     case ST_READY:
+        set_standby(false);
         start_listening();
         break;
     case ST_SPEAKING:
         /* barge-in by touch: stop talking and listen */
         mc_audio_play_stop();
-        send_type("interrupt");
+        send_interrupt("touch");
         start_listening();
         break;
     case ST_LISTENING:
-        if (s_speech_detected) {
+        if (s_standby) { /* a tap while it checks for the wake phrase: awake */
+            set_standby(false);
+            s_listen_deadline_us = now_us() + (int64_t)LISTEN_IDLE_MS * 1000;
+            mc_ui_set_expression(MC_EXPR_LISTENING);
+            mc_ui_set_status("Listening... (tap me to pause)");
+        } else if (s_speech_detected) {
             utterance_done(true); /* "I'm done talking" */
         } else {
             stop_listening(false); /* pause listening; tap again to talk */
@@ -901,7 +1016,7 @@ static void on_option(int idx)
     }
     if (s_state == ST_SPEAKING) {
         mc_audio_play_stop();
-        send_type("interrupt");
+        send_interrupt("touch");
     }
     stop_listening(false);
     const cJSON *opt = cJSON_GetArrayItem(s_quiz_options, idx);
@@ -933,7 +1048,11 @@ static void tick(void)
                 utterance_done(true); /* a very long utterance: let the server answer it */
             } else {
                 stop_listening(false);
-                go_ready(hands_free() ? "Resting - tap me to talk" : NULL);
+                if (s_standby || (hands_free() && !s_audio_blocked)) {
+                    go_standby(); /* nobody talked for a while: rest, wake on "Hey Mab Cat" */
+                } else {
+                    go_ready(NULL);
+                }
             }
         }
     }
@@ -1013,8 +1132,9 @@ static void ws_on_binary(void *ctx, const uint8_t *data, size_t len)
 static void audio_event_cb(mc_audio_event_t ev, uint32_t sid, void *ctx)
 {
     (void)ctx;
-    post(ev == MC_AUDIO_EV_PLAYBACK_STARTED  ? EV_PLAY_STARTED
+    post(ev == MC_AUDIO_EV_PLAYBACK_STARTED    ? EV_PLAY_STARTED
          : ev == MC_AUDIO_EV_PLAYBACK_FINISHED ? EV_PLAY_FINISHED
+         : ev == MC_AUDIO_EV_VOICE             ? EV_VOICE
                                                : EV_BARGE_IN,
          0, sid, NULL);
 }
@@ -1087,15 +1207,20 @@ static void console_volume(int v)
 
 static void console_status(char *buf, size_t size)
 {
+    int aec_delay, aec_us;
+    float aec_erle;
+    mc_audio_aec_info(&aec_delay, &aec_erle, &aec_us);
     snprintf(buf, size,
              "state      : %s\nwifi       : %s%s (rssi %d)\nserver     : %s\nstudent    : %s %s\nsession    : %s\n"
-             "voice      : %s\nboard      : %s\nlesson     : %s step %d",
+             "voice      : %s\nboard      : %s\nlesson     : %s step %d%s\nstandby    : %s\n"
+             "echo canc. : delay %d ms, %.1f dB removed, %d us per 100 ms frame",
              STATE_NAMES[s_state], mc_wifi_connected() ? "connected, IP " : "not connected", mc_wifi_connected() ? s_ip : "",
              mc_wifi_rssi(), mc_ws_connected() ? (s_authed ? "connected, signed in" : "connected") : "not connected",
              s_student_id[0] ? s_student_id : "-", s_student_name, s_session ? "active" : "none",
              s_audio_blocked ? "blocked (no parental voice consent)" : (s_audio_ready ? "ready" : "not started"),
              mc_board_active() ? "open (math practice)" : "closed", mc_lesson_active() ? "open" : "closed",
-             mc_lesson_step());
+             mc_lesson_step(), s_lesson_paused ? " (paused)" : "", s_standby ? "on (say \"Hey Mab Cat\")" : "off",
+             aec_delay, aec_erle, aec_us);
 }
 
 /* ------------------------------------------------------------------ app task */
@@ -1191,7 +1316,7 @@ static void app_task(void *arg)
                     stop_listening(false);
                     if (s_state == ST_SPEAKING) {
                         mc_audio_play_stop();
-                        send_type("interrupt");
+                        send_interrupt("touch");
                     }
                     board_start();
                 }
@@ -1212,10 +1337,20 @@ static void app_task(void *arg)
                 /* the child talked over Mab Cat (voice barge-in): stop, and send what they said */
                 mc_audio_barge_in(false);
                 if (s_state == ST_SPEAKING && s_session) {
+                    send_interrupt("voice"); /* before the stop: played_ms is what she got to say */
                     mc_audio_play_stop();
-                    send_type("interrupt");
                     start_listening();
                     mc_ui_set_status("Yes? I'm listening...");
+                }
+                break;
+            case EV_VOICE:
+                /* standby: a voice. Open the microphone (its first words were kept); the server checks for
+                 * the wake phrase and answers wake or standby_ignored. */
+                if (s_standby && s_state == ST_READY && s_session && !s_audio_blocked &&
+                    now_us() >= s_voice_mute_until_us) {
+                    start_listening();
+                    s_listen_deadline_us = now_us() + (int64_t)STANDBY_LISTEN_MS * 1000;
+                    mc_ui_set_status("...");
                 }
                 break;
             case EV_PLAY_FINISHED:
@@ -1224,6 +1359,12 @@ static void app_task(void *arg)
                 }
                 send_type("playback_finished");
                 mc_audio_barge_in(false);
+                {
+                    int delay_ms, us;
+                    float erle;
+                    mc_audio_aec_info(&delay_ms, &erle, &us);
+                    ESP_LOGI(TAG, "echo canceller: delay %d ms, %.1f dB removed, %d us per 100 ms", delay_ms, erle, us);
+                }
                 if (s_board_next && ev.u32 > s_board_next_after) {
                     board_next_soon(700); /* a moment to look at the tick or the answer */
                 }

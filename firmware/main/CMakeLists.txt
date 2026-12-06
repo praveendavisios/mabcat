@@ -1,5 +1,6 @@
 idf_component_register(
     SRCS "app_main.c"
+         "mc_aec.c"
          "mc_app.c"
          "mc_audio.c"
          "mc_board.c"

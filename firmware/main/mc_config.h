@@ -32,7 +32,7 @@ typedef struct {
     uint8_t volume;            /* speaker volume 0-100 */
     uint8_t mic_gain_db;       /* ES7210 input gain, 0-37 dB */
     uint8_t listen_mode;       /* mc_listen_mode_t: when the microphone opens by itself */
-    bool barge_in;             /* experimental: the child's voice stops Mab Cat (touch always does) */
+    bool barge_in;             /* the child's voice stops Mab Cat (touch always does); on by default */
 } mc_config_t;
 
 /* Load from NVS (missing keys keep their defaults). Call once after nvs_flash_init(). */

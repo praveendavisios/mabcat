@@ -6,11 +6,14 @@
  *    Wi-Fi jitter, then play it (duplicated to both I2S slots).
  *  - Capture: MIC1 and MIC2 are averaged to mono and delivered in 100 ms frames (1600 samples),
  *    the format the server expects (pcm_s16le, 16 kHz, mono).
- *  - Voice barge-in (optional): the board has no echo-reference channel we can rely on, so while Mab Cat
- *    speaks the microphone level is compared with the level of what she is playing. The coupling between
- *    the two (her echo at the mic) is learned while she talks alone; when the mic is clearly louder than
- *    her echo for 300 ms, MC_AUDIO_EV_BARGE_IN fires. Those loud frames are kept and go out first when
- *    the microphone stream is switched on, so the start of the child's words is not lost.
+ *  - Echo canceller (mc_aec.c): the speaker never stops its clock (silence is written between replies), so
+ *    what she plays stays a fixed number of samples ahead of the microphones. An adaptive filter learns her
+ *    echo and removes it from the microphone signal; every microphone frame is the echo-reduced signal.
+ *  - Voice barge-in (MC_AUDIO_EV_BARGE_IN): while she talks, the residual is compared with what her echo can
+ *    leave; when the child talks over her for 300 ms of 400 ms the event fires. Those frames are kept and go
+ *    out first when the microphone stream is switched on, so the start of the child's words is not lost.
+ *  - Standby (MC_AUDIO_EV_VOICE): while resting, a voice gate (level well above the room's noise floor for
+ *    200 ms) wakes the app, which opens the microphone stream; the server listens for "Hey Mab Cat".
  */
 #pragma once
 
@@ -30,6 +33,7 @@ typedef enum {
     MC_AUDIO_EV_PLAYBACK_STARTED,
     MC_AUDIO_EV_PLAYBACK_FINISHED,
     MC_AUDIO_EV_BARGE_IN, /* the child talks over Mab Cat (only when mc_audio_barge_in(true)) */
+    MC_AUDIO_EV_VOICE,    /* someone started talking while resting (only when mc_audio_standby(true)) */
 } mc_audio_event_t;
 
 /* Called from audio tasks: keep short (post to a queue). */
@@ -49,6 +53,8 @@ void mc_audio_play_end(uint32_t stream_id);
 /* Stop now and throw away buffered audio (barge-in / touch interrupt). */
 void mc_audio_play_stop(void);
 bool mc_audio_playing(void);
+/* How much of the current (or last) reply has reached the speaker, in ms (for "interrupt" played_ms). */
+uint32_t mc_audio_played_ms(void);
 
 /* --- capture --- */
 /* When on, every 100 ms frame is passed to mic_cb. When off, audio is read and discarded. */
@@ -58,6 +64,12 @@ int mc_audio_mic_level(void);
 
 /* Watch for the child talking over Mab Cat while she plays (see above). Off by default. */
 void mc_audio_barge_in(bool on);
+
+/* Resting: watch for a voice while the microphone stream is off (MC_AUDIO_EV_VOICE). */
+void mc_audio_standby(bool on);
+
+/* Echo canceller state for logs: bulk delay (ms, -1 unknown), echo removed (dB), CPU per 100 ms (us). */
+void mc_audio_aec_info(int *delay_ms, float *erle_db, int *us_per_frame);
 
 #ifdef __cplusplus
 }

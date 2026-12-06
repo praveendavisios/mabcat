@@ -182,9 +182,15 @@ def main():
     redraw_ok("hint")
     shot("05_hint")
 
-    print("5. Wrong again: Mab Cat shows the answer in green")
+    print("5. Wrong again: Mab Cat explains it another way (counting dots / tens), and the child tries again")
     status, nxt = answer(wrong, seed=3)
-    check(nxt == "next=1", "after the second miss the robot goes on")
+    check(status == "wrong" and nxt == "next=0", "after the second miss she explains; the problem stays")
+    redraw_ok("explained")
+    shot("05b_explained")
+
+    print("5b. A third miss: they solve it together and Mab Cat shows the answer in green")
+    status, nxt = answer(wrong, seed=5)
+    check(nxt == "next=1", "after the third miss the robot goes on")
     redraw_ok("answer shown")
     shot("06_answer_shown")
 
