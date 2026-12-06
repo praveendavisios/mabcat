@@ -6,6 +6,7 @@ idf_component_register(
          "mc_config.c"
          "mc_console.c"
          "mc_face.c"
+         "mc_lesson.c"
          "mc_proto.c"
          "mc_ui.c"
          "mc_wifi.c"

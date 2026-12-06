@@ -23,7 +23,9 @@ static const char *const NAMES[MC_EXPR_COUNT] = {
 };
 
 static lv_obj_t *s_obj;      /* the full-screen face */
-static lv_obj_t *s_mini;     /* the small face in the board's top bar (or NULL) */
+#define MAX_MINI 2
+static lv_obj_t *s_mini[MAX_MINI]; /* small faces in the top bars of the math board and the lesson board */
+static int s_nmini;
 static mc_expr_t s_expr = MC_EXPR_NEUTRAL;
 static bool s_mouth_open;
 static lv_timer_t *s_mouth_timer;
@@ -323,7 +325,9 @@ static void mouth_tick(lv_timer_t *t)
     (void)t;
     s_mouth_open = !s_mouth_open;
     invalidate_mouth(s_obj);
-    invalidate_mouth(s_mini);
+    for (int i = 0; i < s_nmini; i++) {
+        invalidate_mouth(s_mini[i]);
+    }
 }
 
 static lv_obj_t *face_obj(lv_obj_t *parent)
@@ -349,9 +353,12 @@ lv_obj_t *mc_face_create(lv_obj_t *parent)
 
 lv_obj_t *mc_face_create_mini(lv_obj_t *parent, int32_t width)
 {
-    s_mini = face_obj(parent);
-    lv_obj_set_size(s_mini, width, width * 480 / 800);
-    return s_mini;
+    lv_obj_t *o = face_obj(parent);
+    lv_obj_set_size(o, width, width * 480 / 800);
+    if (s_nmini < MAX_MINI) {
+        s_mini[s_nmini++] = o;
+    }
+    return o;
 }
 
 void mc_face_set_visible(bool visible)
@@ -383,8 +390,8 @@ void mc_face_set(mc_expr_t e)
     if (s_obj) {
         lv_obj_invalidate(s_obj);
     }
-    if (s_mini) {
-        lv_obj_invalidate(s_mini);
+    for (int i = 0; i < s_nmini; i++) {
+        lv_obj_invalidate(s_mini[i]);
     }
 }
 

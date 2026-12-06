@@ -83,10 +83,11 @@ never a dashboard password or admin key; if a robot is lost, rotate or delete it
 | `main/mc_audio.c` | Speaker playback (1 MB PSRAM buffer, 300 ms prebuffer) and 16 kHz mono mic capture in 100 ms frames |
 | `main/mc_face.c`, `main/mc_ui.c` | The face (full size, and small for the board's top bar), status bar, captions, quiz buttons, "1+2=?" math button, mic level bar, full-screen notices |
 | `main/mc_board.c` | Mab Cat's board: writes the problem stroke by stroke, the child writes the answer with a finger, ✓/✗, hints, Yes/No, stars |
+| `main/mc_lesson.c` | The lesson board: a lesson step by step, a picture drawn shape by shape, words written in with the key words marked, Back / Again / Next, the questions to tap, ✓/✗, stars and confetti |
 | `main/mc_wifi.c`, `main/mc_config.c`, `main/mc_console.c` | Wi-Fi station, NVS settings, USB console commands |
 | `components/` | Board drivers from Waveshare's examples (Apache-2.0); see `components/README.md` |
 | `test/host/` | Host tests: `./test/host/run.sh [path/to/aivideo]` checks the frame format against the server code |
-| `test/host/board_sim/` | The board on your PC: the real `mc_board.c` + `mc_face.c` on LVGL, played against the server code, with screenshots (see its README) |
+| `test/host/board_sim/` | The boards on your PC: the real `mc_board.c`, `mc_lesson.c` + `mc_face.c` on LVGL, played against the server code, with screenshots (see its README) |
 
 ## Math board
 
@@ -101,6 +102,22 @@ Protocol: aivideo `docs/mabcat/WEBSOCKET_PROTOCOL.md` section 7. The board needs
 reads the touch panel every 10 ms while it is open (33 ms otherwise). Hands-free, the robot keeps listening
 on the board (a slim green bar under the problem shows the microphone level): the server ignores the child
 reading the problem aloud ("4 plus 3...") and takes "it's 7" or "4 plus 3 is 7" as the answer.
+
+## Lessons on the lesson board
+
+Tap **Learn** (under **1+2=?**) for the next lesson, ask ("teach me about leaves", "next lesson"), or start one
+from the teaching console's lesson library with *Teach on: the robot's own screen*. Only lessons from the
+curricula assigned to the child are taught. The face moves into the top bar, next to the lesson's name and a
+dot for each step. For every step Mab Cat draws a picture shape by shape (sun, plant, leaf, water, abacus, …
+38 of them, sent by the server as circles, ellipses, rectangles, polygons, lines and arcs), writes the title and
+a few lines word by word with the key words in a yellow highlighter, and says it. About 1.2 s after she has
+finished speaking the board goes on by itself (it waits while the child is talking); **Back**, **Again** and
+**Next** work any time, ✕ stops the lesson, and tapping the small face lets the child ask a question. The
+lesson's questions come on the board as answers to tap (or say), with a ✓ or ✗ stamp, then stars, confetti
+and the next lesson. The built-in font is Latin only: for a lesson in Malayalam, Hindi, Tamil, Kannada or
+Telugu the board shows the picture and "Mab Cat is saying this in Malayalam", and she says it.
+Protocol: aivideo `docs/mabcat/WEBSOCKET_PROTOCOL.md` section 8. The robot tells the server it has the lesson
+board (`features: ["board", "teach"]`); older firmware gets the spoken lesson.
 
 ## Listening and barge-in
 
@@ -119,7 +136,9 @@ for 16 kHz TTS).
 
 ## Known limits (next milestones, see `../docs/STEP_BY_STEP.md`)
 
-* Captions use the built-in Latin font. Malayalam, Hindi, Tamil, etc. show "(Mab Cat is speaking Malayalam)"
-  until server-rendered caption images (or an Indic font) are added.
+* Captions and the lesson board use the built-in Latin font. Malayalam, Hindi, Tamil, etc. show "(Mab Cat is
+  speaking Malayalam)" until server-rendered caption images (or an Indic font) are added.
+* No camera: the Waveshare 4.3C has no camera connector free (the RGB screen uses those pins).
+* Illustrations made on the server (`media_ready`) are not shown on the robot; it draws its own pictures.
 * No over-the-air update yet (the partition table already has two 6 MB app slots for it).
 * Setup needs the USB cable (no phone/Bluetooth provisioning yet).

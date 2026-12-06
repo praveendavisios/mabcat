@@ -14,6 +14,7 @@
 #include "mc_board.h"
 #include "mc_config.h"
 #include "mc_console.h"
+#include "mc_lesson.h"
 #include "mc_proto.h"
 #include "mc_ui.h"
 #include "mc_wifi.h"
@@ -29,6 +30,9 @@ static const char *TAG = "mc_app";
 #define BOARD_REPLY_MS       15000   /* no board_result this long after an answer: let the child retry */
 #define BOARD_NEXT_WAIT_MS   12000   /* go on even if Mab Cat's voice never comes */
 #define BOARD_CLOSE_WAIT_MS  3000    /* X pressed and the server did not answer: close anyway */
+#define TEACH_AFTER_VOICE_MS 1200    /* lesson board: next step this long after Mab Cat has said one */
+#define TEACH_DONE_MS        3500    /* ...the done screen stays a little longer (teaching every lesson) */
+#define TEACH_VOICE_WAIT_MS  20000   /* go on even if Mab Cat's voice never comes */
 
 /* ------------------------------------------------------------------ state */
 
@@ -67,6 +71,8 @@ typedef enum {
     EV_BOARD_CLOSE,    /* X on the board */
     EV_MATH,           /* the math button on the face screen */
     EV_BARGE_IN,       /* the child talked over Mab Cat (voice barge-in) */
+    EV_LESSON,         /* a button on the lesson board; arg: mc_lesson_action_t */
+    EV_LEARN,          /* the Learn button on the face screen */
 } ev_type_t;
 
 typedef struct {
@@ -115,6 +121,14 @@ static int64_t s_board_next_at_us;     /* when to send it (0: wait for the voice
 static int64_t s_board_next_deadline_us;
 static int64_t s_board_reply_deadline_us; /* waiting for board_result */
 static int64_t s_board_close_deadline_us; /* waiting for board_close */
+
+/* lesson board */
+static bool s_teach_wait;              /* go on to the next step once Mab Cat has said this one */
+static uint32_t s_teach_after;         /* ...her voice for it is a TTS stream newer than this one */
+static int64_t s_teach_at_us;          /* when to ask for the next step (0: wait for the voice) */
+static int64_t s_teach_deadline_us;
+
+static void teach_forget(void);
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -224,9 +238,16 @@ static void send_session_start(void)
     cJSON_AddStringToObject(o, "student_id", s_student_id);
     cJSON_AddBoolToObject(o, "tts", true);
     cJSON_AddNumberToObject(o, "tts_sample_rate", MC_AUDIO_SAMPLE_RATE);
+    const char *features[2];
+    int nf = 0;
     if (mc_board_ready()) {
-        const char *features[] = {"board"}; /* this robot can show Mab Cat's math board */
-        cJSON_AddItemToObject(o, "features", cJSON_CreateStringArray(features, 1));
+        features[nf++] = "board"; /* this robot can show Mab Cat's math board */
+    }
+    if (mc_lesson_ready()) {
+        features[nf++] = "teach"; /* ...and lessons step by step on the lesson board */
+    }
+    if (nf) {
+        cJSON_AddItemToObject(o, "features", cJSON_CreateStringArray(features, nf));
     }
     if (strcmp(s_cfg->language, "auto")) {
         char base[4];
@@ -245,6 +266,7 @@ static void stop_listening(bool tell_server)
     mc_audio_mic_stream(false);
     mc_ui_set_level(-1);
     mc_board_set_level(-1);
+    mc_lesson_set_level(-1);
     if (was && tell_server && s_audio_ready) {
         send_type("speech_ended"); /* the child finished (push-to-talk released) */
     }
@@ -311,6 +333,7 @@ static void start_listening(void)
     mc_ui_set_status(hands_free() ? "Listening... (tap me to pause)" : "Listening...");
     mc_ui_set_level(0);
     mc_board_set_level(0);
+    mc_lesson_set_level(0);
     if (s_audio_ready) {
         s_streaming = true;
         mc_audio_mic_stream(true);
@@ -442,6 +465,98 @@ static void reset_session(void)
     mc_ui_set_math_button(false);
     board_forget();
     mc_board_reset();
+    teach_forget();
+    mc_lesson_close();
+}
+
+/* ------------------------------------------------------------------ lesson board */
+
+static void teach_forget(void)
+{
+    s_teach_wait = false;
+    s_teach_at_us = 0;
+}
+
+/* A step is on the board: go on by itself after Mab Cat has said it (if the step asks for that). */
+static void teach_arm(void)
+{
+    teach_forget();
+    if (!mc_lesson_auto_next()) {
+        return;
+    }
+    s_teach_wait = true;
+    s_teach_after = s_tts_stream;
+    int wait = mc_lesson_read_ms();
+    s_teach_deadline_us = now_us() + (int64_t)(wait > TEACH_VOICE_WAIT_MS ? wait : TEACH_VOICE_WAIT_MS) * 1000;
+}
+
+static void teach_next_soon(int ms)
+{
+    if (s_teach_wait && !s_teach_at_us) {
+        s_teach_at_us = now_us() + (int64_t)ms * 1000;
+    }
+}
+
+static void teach_send(const char *type)
+{
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "type", type);
+    cJSON_AddNumberToObject(o, "step", mc_lesson_step()); /* a late "next" for a step already left is ignored */
+    send_json(o);
+}
+
+static void teach_tick(int64_t now)
+{
+    if (!s_teach_wait) {
+        return;
+    }
+    bool due = (s_teach_at_us && now >= s_teach_at_us) || (now >= s_teach_deadline_us && !mc_audio_playing());
+    if (!due) {
+        return;
+    }
+    if (s_state == ST_LISTENING && s_speech_detected) {
+        s_teach_at_us = now + 1000000; /* the child is talking: wait for them */
+        return;
+    }
+    teach_forget();
+    if (mc_lesson_auto_next() && s_session) {
+        teach_send("teach_next");
+    }
+}
+
+static void lesson_action(mc_lesson_action_t a)
+{
+    teach_forget();
+    if (!s_authed || !s_session) {
+        mc_lesson_close();
+        return;
+    }
+    if (s_state == ST_SPEAKING) {
+        mc_audio_play_stop(); /* the server stops her voice too */
+    }
+    stop_listening(false);
+    static const char *const TYPES[] = {"teach_next", "teach_back", "teach_repeat", "teach_close"};
+    teach_send(TYPES[a]);
+    if (a == MC_LESSON_CLOSE) {
+        mc_lesson_close();
+    }
+    set_state(ST_THINKING);
+}
+
+static void learn_start(void)
+{
+    if (!s_session || (s_state != ST_READY && s_state != ST_SPEAKING && s_state != ST_LISTENING)) {
+        return;
+    }
+    stop_listening(false);
+    if (s_state == ST_SPEAKING) {
+        mc_audio_play_stop();
+        send_type("interrupt");
+    }
+    send_type("start_lesson"); /* no lesson named: the next one in the child's curriculum */
+    set_state(ST_THINKING);
+    mc_ui_set_expression(MC_EXPR_THINKING);
+    mc_ui_set_status("Getting your lesson...");
 }
 
 static void blocked(const char *title, const char *body)
@@ -556,11 +671,19 @@ static void on_quiz(const cJSON *m)
                 list[n++] = cJSON_IsString(it) ? it->valuestring : "?";
             }
         }
-        mc_ui_show_quiz(q, list, n);
+        if (mc_lesson_active()) {
+            mc_lesson_quiz(q, list, n);
+        } else {
+            mc_ui_show_quiz(q, list, n);
+        }
     } else {
         mc_ui_hide_quiz();
+        if (mc_lesson_active()) {
+            mc_lesson_quiz(q, NULL, 0);
+        }
         caption(q);
     }
+    teach_forget(); /* questions wait for the answer */
 }
 
 static void handle_msg(const cJSON *m)
@@ -582,8 +705,22 @@ static void handle_msg(const cJSON *m)
         snprintf(st, sizeof(st), "Hi %s!", s_student_name);
         mc_ui_set_status(st);
         mc_ui_set_math_button(true);
+    } else if (!strcmp(t, "teach_show")) {
+        board_forget();
+        mc_board_reset();
+        mc_ui_hide_quiz();
+        mc_lesson_show(m);
+        teach_arm();
+    } else if (!strcmp(t, "teach_close")) {
+        teach_forget();
+        mc_lesson_close();
+    } else if (!strcmp(t, "curriculum_changed")) {
+        ESP_LOGI(TAG, "lessons %s: %s", jstr(m, "action") ? jstr(m, "action") : "changed",
+                 jstr(m, "curriculum_id") ? jstr(m, "curriculum_id") : "");
     } else if (!strcmp(t, "board_show")) {
         board_forget();
+        teach_forget();
+        mc_lesson_close();
         mc_ui_hide_quiz();
         mc_board_show(m);
     } else if (!strcmp(t, "board_result")) {
@@ -603,6 +740,7 @@ static void handle_msg(const cJSON *m)
         const char *audio = jstr(m, "audio_status");
         if (audio && !strcmp(audio, "disabled")) { /* no voice coming: behave as if speech finished */
             board_next_soon(2500);                 /* time to read the board instead */
+            teach_next_soon(mc_lesson_read_ms());
             if (s_state == ST_LISTENING && s_streaming) {
                 /* hands-free and still listening: nothing to do */
             } else if (listen_after_reply()) {
@@ -616,6 +754,7 @@ static void handle_msg(const cJSON *m)
     } else if (!strcmp(t, "answer_evaluation")) {
         mc_ui_hide_quiz();
         const cJSON *c = cJSON_GetObjectItemCaseSensitive(m, "correct");
+        mc_lesson_mark(cJSON_IsTrue(c));
         mc_ui_set_status(cJSON_IsTrue(c) ? "Correct!" : "Not yet - let's try again");
     } else if (!strcmp(t, "lesson_update")) {
         const char *step = jstr(m, "step");
@@ -643,6 +782,7 @@ static void handle_msg(const cJSON *m)
     } else if (!strcmp(t, "tts_error")) {
         ESP_LOGW(TAG, "TTS error: %s", jstr(m, "message") ? jstr(m, "message") : "");
         board_next_soon(1500);
+        teach_next_soon(mc_lesson_read_ms());
         if (s_state == ST_THINKING || s_state == ST_SPEAKING) {
             go_ready("(Mab Cat's voice is not available - read the screen)");
         }
@@ -705,6 +845,8 @@ static void handle_msg(const cJSON *m)
         stop_listening(false);
         board_forget();
         mc_board_reset();
+        teach_forget();
+        mc_lesson_close();
         mc_ui_set_math_button(false);
         s_session = false;
         set_state(ST_ENDED);
@@ -715,7 +857,7 @@ static void handle_msg(const cJSON *m)
     } else if (!strcmp(t, "error")) {
         on_error_msg(m);
     } else if (!strcmp(t, "media_ready")) {
-        ESP_LOGI(TAG, "illustration ready (images on the robot screen are a later milestone)");
+        ESP_LOGI(TAG, "illustration ready (the robot draws its own pictures on the lesson board)");
     }
 }
 
@@ -785,6 +927,7 @@ static void tick(void)
         int level = s_streaming ? mc_audio_mic_level() : 0;
         mc_ui_set_level(level);
         mc_board_set_level(level);
+        mc_lesson_set_level(level);
         if (now > s_listen_deadline_us) {
             if (s_speech_detected) {
                 utterance_done(true); /* a very long utterance: let the server answer it */
@@ -806,6 +949,7 @@ static void tick(void)
         }
     }
     board_tick(now);
+    teach_tick(now);
     if (now - s_last_rssi_us > 5000000) {
         s_last_rssi_us = now;
         mc_ui_set_wifi(mc_wifi_connected(), mc_wifi_rssi());
@@ -906,6 +1050,18 @@ static void ui_math_cb(void *ctx)
     post(EV_MATH, 0, 0, NULL);
 }
 
+static void ui_learn_cb(void *ctx)
+{
+    (void)ctx;
+    post(EV_LEARN, 0, 0, NULL);
+}
+
+static void lesson_action_cb(void *ctx, mc_lesson_action_t a)
+{
+    (void)ctx;
+    post(EV_LESSON, (int)a, 0, NULL);
+}
+
 static void board_submit_cb(void *ctx)
 {
     (void)ctx;
@@ -933,12 +1089,13 @@ static void console_status(char *buf, size_t size)
 {
     snprintf(buf, size,
              "state      : %s\nwifi       : %s%s (rssi %d)\nserver     : %s\nstudent    : %s %s\nsession    : %s\n"
-             "voice      : %s\nboard      : %s",
+             "voice      : %s\nboard      : %s\nlesson     : %s step %d",
              STATE_NAMES[s_state], mc_wifi_connected() ? "connected, IP " : "not connected", mc_wifi_connected() ? s_ip : "",
              mc_wifi_rssi(), mc_ws_connected() ? (s_authed ? "connected, signed in" : "connected") : "not connected",
              s_student_id[0] ? s_student_id : "-", s_student_name, s_session ? "active" : "none",
              s_audio_blocked ? "blocked (no parental voice consent)" : (s_audio_ready ? "ready" : "not started"),
-             mc_board_active() ? "open (math practice)" : "closed");
+             mc_board_active() ? "open (math practice)" : "closed", mc_lesson_active() ? "open" : "closed",
+             mc_lesson_step());
 }
 
 /* ------------------------------------------------------------------ app task */
@@ -1039,6 +1196,12 @@ static void app_task(void *arg)
                     board_start();
                 }
                 break;
+            case EV_LESSON:
+                lesson_action((mc_lesson_action_t)ev.arg);
+                break;
+            case EV_LEARN:
+                learn_start();
+                break;
             case EV_PLAY_STARTED:
                 s_tts_stream = ev.u32;
                 send_type("playback_started");
@@ -1064,6 +1227,9 @@ static void app_task(void *arg)
                 if (s_board_next && ev.u32 > s_board_next_after) {
                     board_next_soon(700); /* a moment to look at the tick or the answer */
                 }
+                if (s_teach_wait && ev.u32 > s_teach_after) { /* she has said the step: on to the next */
+                    teach_next_soon(mc_lesson_done_screen() ? TEACH_DONE_MS : TEACH_AFTER_VOICE_MS);
+                }
                 if (s_state == ST_SPEAKING) {
                     if (listen_after_reply()) {
                         vTaskDelay(pdMS_TO_TICKS(250)); /* let the speaker go quiet first */
@@ -1086,7 +1252,8 @@ esp_err_t mc_app_start(void)
     s_cfg = mc_config();
     s_q = xQueueCreate(32, sizeof(app_ev_t));
 
-    const mc_ui_callbacks_t ui_cb = {.on_tap = ui_tap_cb, .on_option = ui_option_cb, .on_math = ui_math_cb};
+    const mc_ui_callbacks_t ui_cb = {
+        .on_tap = ui_tap_cb, .on_option = ui_option_cb, .on_math = ui_math_cb, .on_learn = ui_learn_cb};
     mc_ui_init(&ui_cb);
     const mc_board_callbacks_t board_cb = {
         .on_submit = board_submit_cb,
@@ -1095,6 +1262,12 @@ esp_err_t mc_app_start(void)
         .on_face_tap = ui_tap_cb, /* tap the small face to answer by voice */
     };
     mc_board_init(&board_cb);
+    const mc_lesson_callbacks_t lesson_cb = {
+        .on_action = lesson_action_cb,
+        .on_option = ui_option_cb, /* quiz answers on the lesson board: like the quiz buttons */
+        .on_face_tap = ui_tap_cb,
+    };
+    mc_lesson_init(&lesson_cb);
     mc_ui_set_expression(MC_EXPR_SLEEPING);
 
     esp_err_t err = mc_audio_init(s_cfg->volume, s_cfg->mic_gain_db, audio_event_cb, mic_frame_cb, NULL);

@@ -1,6 +1,6 @@
 # Mab Cat's board on your PC
 
-Runs the robot's real board code (`main/mc_board.c`, `main/mc_face.c`) on LVGL 9.2 on your computer, with
+Runs the robot's real board code (`main/mc_board.c`, `main/mc_lesson.c`, `main/mc_face.c`) on LVGL 9.2 on your computer, with
 an 800 x 480 screen in memory, a scripted finger and the real server code (problems, Mab Cat's writing and
 the handwriting reader from aivideo). It plays a short round and checks every step:
 
@@ -27,3 +27,18 @@ pass its path) and cJSON from ESP-IDF (`$IDF_PATH`, set by `export.sh`). The fir
 Files: `sim.c` (the screen, touch and clock; commands on stdin), `lv_conf.h` (same colour depth, fonts and
 refresh period as the robot), `stubs/` (tiny stand-ins for the ESP-IDF headers the board code uses),
 `run_board_sim.py` (the round).
+
+## The lesson board
+
+`run_lesson_sim.py` teaches a lesson on the real `main/mc_lesson.c`: every kind of step the server makes
+(`lesson_board.py`), every picture (`pictures.py`), a question with answers to tap, ✓ and ✗, the done screen
+with stars and the next lesson, and a Malayalam step. A scripted finger taps Next, Back, Again, the answers
+and ✕. It checks that the pictures are drawn shape by shape, that the buttons send the right actions, and that
+partial redraws always match a full redraw.
+
+```bash
+cd ~/Projects/robotics/mabcat/firmware && ~/Projects/Videos/ai\ video/.venv/bin/python test/host/board_sim/run_lesson_sim.py ~/Projects/Videos/ai\ video
+```
+
+`shots/lesson_pictures.png` shows all 38 pictures as the robot draws them.
+

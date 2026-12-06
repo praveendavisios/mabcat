@@ -22,5 +22,5 @@ if [ ! -f "$out/liblvgl.a" ]; then  # LVGL once: about a minute
   ar rcs "$out/liblvgl.a" "$out"/obj/*.o
 fi
 $CC $CFLAGS -Wall -Wextra -Wno-unused-parameter -o "$out/board_sim" "$here/sim.c" "$fw/main/mc_board.c" \
-  "$fw/main/mc_face.c" "$cjson/cJSON.c" "$out/liblvgl.a" -lm
+  "$fw/main/mc_lesson.c" "$fw/main/mc_face.c" "$cjson/cJSON.c" "$out/liblvgl.a" -lm
 echo "$out/board_sim"

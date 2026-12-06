@@ -12,6 +12,11 @@
  *   check          redraw everything and compare with the screen (finds missed partial redraws)
  *   expr NAME      change Mab Cat's expression
  *   level N        microphone level 0-100 in the top bar (-1 hides it)
+ *   lesson FILE    teach_show: a lesson step on the lesson board (main/mc_lesson.c)
+ *   lquiz FILE     quiz_question while the lesson board is open
+ *   lmark 1|0      answer_evaluation: tick or cross
+ *   lclose         teach_close
+ *   lstate         the lesson board's state
  *
  * Every command answers one line "OK ..." (or "ERR ..."); callbacks print "EVENT ..." lines first.
  */
@@ -23,6 +28,7 @@
 #include "lvgl.h"
 #include "mc_board.h"
 #include "mc_face.h"
+#include "mc_lesson.h"
 
 #define W 800
 #define H 480
@@ -82,6 +88,19 @@ static void on_face(void *ctx)
 {
     (void)ctx;
     printf("EVENT face_tap\n");
+}
+
+static void on_lesson_action(void *ctx, mc_lesson_action_t a)
+{
+    (void)ctx;
+    static const char *names[] = {"next", "back", "repeat", "close"};
+    printf("EVENT lesson_%s\n", names[a]);
+}
+
+static void on_lesson_option(void *ctx, int i)
+{
+    (void)ctx;
+    printf("EVENT lesson_option %d\n", i);
 }
 
 static cJSON *load(const char *path)
@@ -176,6 +195,8 @@ int main(void)
     const mc_board_callbacks_t cb = {
         .on_submit = on_submit, .on_confirm = on_confirm, .on_close = on_close, .on_face_tap = on_face};
     mc_board_init(&cb);
+    const mc_lesson_callbacks_t lcb = {.on_action = on_lesson_action, .on_option = on_lesson_option, .on_face_tap = on_face};
+    mc_lesson_init(&lcb);
     run(100);
     printf("OK ready\n");
     fflush(stdout);
@@ -188,7 +209,8 @@ int main(void)
         sscanf(line, "%31s %899[^\n]", cmd, arg);
         cJSON *j = NULL;
         if (!strcmp(cmd, "show") || !strcmp(cmd, "result") || !strcmp(cmd, "hint") ||
-            (!strcmp(cmd, "close") && strcmp(arg, "-")) || !strcmp(cmd, "stroke")) {
+            (!strcmp(cmd, "close") && strcmp(arg, "-")) || !strcmp(cmd, "stroke") || !strcmp(cmd, "lesson") ||
+            !strcmp(cmd, "lquiz")) {
             j = load(arg);
             if (!j) {
                 printf("ERR cannot read %s\n", arg);
@@ -252,6 +274,34 @@ int main(void)
             mc_face_set(mc_face_expr_from_name(arg));
             run(40);
             printf("OK\n");
+        } else if (!strcmp(cmd, "lesson")) {
+            mc_lesson_show(j);
+            printf("OK active=%d step=%d auto=%d done=%d read_ms=%d\n", mc_lesson_active(), mc_lesson_step(),
+                   mc_lesson_auto_next(), mc_lesson_done_screen(), mc_lesson_read_ms());
+        } else if (!strcmp(cmd, "lquiz")) {
+            const cJSON *opts = cJSON_GetObjectItemCaseSensitive(j, "options");
+            const char *list[4] = {0};
+            int n = 0;
+            const cJSON *it;
+            cJSON_ArrayForEach(it, opts)
+            {
+                if (n < 4 && cJSON_IsString(it)) {
+                    list[n++] = it->valuestring;
+                }
+            }
+            const cJSON *q = cJSON_GetObjectItemCaseSensitive(j, "text");
+            mc_lesson_quiz(cJSON_IsString(q) ? q->valuestring : "", list, n);
+            printf("OK options=%d auto=%d\n", n, mc_lesson_auto_next());
+        } else if (!strcmp(cmd, "lmark")) {
+            mc_lesson_mark(atoi(arg) != 0);
+            printf("OK\n");
+        } else if (!strcmp(cmd, "lclose")) {
+            mc_lesson_close();
+            run(40);
+            printf("OK active=%d\n", mc_lesson_active());
+        } else if (!strcmp(cmd, "lstate")) {
+            printf("OK active=%d step=%d auto=%d done=%d\n", mc_lesson_active(), mc_lesson_step(), mc_lesson_auto_next(),
+                   mc_lesson_done_screen());
         } else if (!strcmp(cmd, "state")) {
             char id[32];
             mc_board_id(id, sizeof(id));
