@@ -115,6 +115,23 @@ from the Waveshare schematic/examples for this exact board.
   screenshots and a check that partial redraws equal a full redraw; all checks pass.
 * **Not tried yet**: the real touch panel and speed on the robot.
 
+### Lessons from the assigned curriculum (both repos)
+
+* **What the child sees**: tap **Learn** or say "teach me about leaves". Step by step: a picture drawn shape by
+  shape (38 pictures), words written in with the key words highlighted, Mab Cat reading it, Back / Again /
+  Next, questions to tap with ✓ / ✗, then stars, confetti and the next lesson.
+* **Server** (aivideo `mabixai/backend/teaching/`): `lesson_board.py` (lesson plan → steps), `pictures.py`
+  (pictures as simple shapes), `teacher.py` (only lessons from assigned curricula; hint after the first miss,
+  the answer after the second). Assignments can have an end date; the console shows the assignment history.
+  Protocol section 8 (`teach_show / teach_close`, `teach_next / teach_back / teach_repeat / teach_close`).
+* **Console**: Studio → **MabCat Robotic AI → Teaching console** (signed in automatically). The lesson library
+  lists every assigned curriculum and lesson; teach one or all in order, here or on the robot's screen.
+* **Firmware**: `main/mc_lesson.c` (the board), **Learn** button in `mc_ui.c`, messages in `mc_app.c`.
+* **Tests**: aivideo 105 pass. Lesson simulator (`run_lesson_sim.py`) and math board simulator: all checks
+  pass. Firmware compiles with ESP-IDF 5.5. **Not tried yet** on the real robot.
+* **Master prompt audit**: aivideo `docs/mabcat/MASTER_PROMPT_AUDIT.md` (what is done, partial or missing for
+  each of the 20 phases, and the decisions needed).
+
 ---
 
 ## 3. Where we stopped (open problem)
@@ -290,6 +307,18 @@ cd ~/Projects/robotics/mabcat/firmware && . ~/esp/esp-idf/export.sh && ./test/ho
 
 ```bash
 cd ~/Projects/robotics/mabcat/firmware && ~/Projects/Videos/ai\ video/.venv/bin/python test/host/board_sim/run_board_sim.py ~/Projects/Videos/ai\ video
+```
+
+### F. Try a lesson
+
+1. Studio → **MabCat Robotic AI → Teaching console** → lesson library → **＋ Assign** a curriculum to the child.
+2. Press **▶ Teach** on a lesson, or **▶ Teach all** (Teach on: this console), and watch the steps, pictures and
+   questions.
+3. Flash the robot and tap **Learn**, or choose *Teach on: the robot's own screen* in the library.
+4. Optional, on your PC (after the simulator build in E5):
+
+```bash
+cd ~/Projects/robotics/mabcat/firmware && ~/Projects/Videos/ai\ video/.venv/bin/python test/host/board_sim/run_lesson_sim.py ~/Projects/Videos/ai\ video
 ```
 
 ---

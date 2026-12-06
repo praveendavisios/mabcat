@@ -209,6 +209,25 @@ In the monitor, `status` shows Wi-Fi, server, student, session, voice and board 
 
 Try the same board in the browser first: teaching console → **🧮 Math board**.
 
+### Step 7c: Lessons on the lesson board
+
+First assign a curriculum to the child: Studio → **MabCat Robotic AI → Teaching console** → lesson library →
+**＋ Assign** (an end date is optional). Only assigned curricula are taught.
+
+1. Tap **Learn** (under **1+2=?**), or say **"teach me about leaves"** / **"next lesson"**. From the console you
+   can also press **▶ Teach** in the library with *Teach on: the robot's own screen*.
+2. The small Mab Cat moves to the top bar next to the lesson name and a dot for each step. For every step she
+   draws a picture shape by shape, writes the title and a few lines word by word (key words in yellow), and
+   reads it out.
+3. About a second after she stops talking the next step comes by itself. **Back**, **Again** and **Next** work
+   any time; **✕** stops the lesson; tap the small face to ask a question.
+4. Questions come as big answers to tap (or say). A wrong answer gets a hint; after a second miss she gives the
+   answer and goes on.
+5. At the end: stars, confetti and the next lesson. The library in the console shows the progress.
+
+The built-in font is Latin only: a lesson in Malayalam, Hindi, Tamil, Kannada or Telugu shows the picture and
+"Mab Cat is saying this in Malayalam" while she says it.
+
 ### If something is wrong
 
 | Screen / log says | Fix |
