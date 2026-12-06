@@ -11,6 +11,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "mc_audio.h"
+#include "mc_board.h"
 #include "mc_config.h"
 #include "mc_console.h"
 #include "mc_proto.h"
@@ -24,6 +25,9 @@ static const char *TAG = "mc_app";
 #define LISTEN_NO_SPEECH_MS  8000    /* stop listening if nobody speaks */
 #define LISTEN_MAX_MS        20000   /* longest utterance we stream */
 #define CLOSE_AUTH_FAILED    4401    /* server close code for a rejected token */
+#define BOARD_REPLY_MS       15000   /* no board_result this long after an answer: let the child retry */
+#define BOARD_NEXT_WAIT_MS   12000   /* go on even if Mab Cat's voice never comes */
+#define BOARD_CLOSE_WAIT_MS  3000    /* X pressed and the server did not answer: close anyway */
 
 /* ------------------------------------------------------------------ state */
 
@@ -57,6 +61,10 @@ typedef enum {
     EV_OPTION,
     EV_PLAY_STARTED,
     EV_PLAY_FINISHED,
+    EV_BOARD_SUBMIT,   /* the child finished writing */
+    EV_BOARD_CONFIRM,  /* arg: 1 yes, 0 no */
+    EV_BOARD_CLOSE,    /* X on the board */
+    EV_MATH,           /* the math button on the face screen */
 } ev_type_t;
 
 typedef struct {
@@ -97,6 +105,14 @@ static char s_speech_lang[12] = "en";
 
 /* quiz */
 static cJSON *s_quiz_options;
+
+/* board (math practice) */
+static bool s_board_next;              /* a result said "next": send board_next once Mab Cat has spoken */
+static uint32_t s_board_next_after;    /* ...the praise is a TTS stream newer than this one */
+static int64_t s_board_next_at_us;     /* when to send it (0: wait for the voice) */
+static int64_t s_board_next_deadline_us;
+static int64_t s_board_reply_deadline_us; /* waiting for board_result */
+static int64_t s_board_close_deadline_us; /* waiting for board_close */
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -206,6 +222,10 @@ static void send_session_start(void)
     cJSON_AddStringToObject(o, "student_id", s_student_id);
     cJSON_AddBoolToObject(o, "tts", true);
     cJSON_AddNumberToObject(o, "tts_sample_rate", MC_AUDIO_SAMPLE_RATE);
+    if (mc_board_ready()) {
+        const char *features[] = {"board"}; /* this robot can show Mab Cat's math board */
+        cJSON_AddItemToObject(o, "features", cJSON_CreateStringArray(features, 1));
+    }
     if (strcmp(s_cfg->language, "auto")) {
         char base[4];
         snprintf(base, sizeof(base), "%.2s", s_cfg->language); /* "ml-en" -> "ml": the teacher's reply language */
@@ -268,6 +288,102 @@ static void start_listening(void)
     }
 }
 
+/* ------------------------------------------------------------------ board (math practice) */
+
+static void board_forget(void)
+{
+    s_board_next = false;
+    s_board_next_at_us = 0;
+    s_board_reply_deadline_us = 0;
+    s_board_close_deadline_us = 0;
+}
+
+static void board_send_simple(const char *type, int yes)
+{
+    char id[32];
+    mc_board_id(id, sizeof(id));
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "type", type);
+    if (id[0]) {
+        cJSON_AddStringToObject(o, "board_id", id);
+    }
+    if (yes >= 0) {
+        cJSON_AddBoolToObject(o, "yes", yes);
+    }
+    send_json(o);
+}
+
+static void board_start(void)
+{
+    if (!s_session) {
+        return;
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "type", "board_start");
+    cJSON_AddStringToObject(o, "activity", "math");
+    send_json(o);
+    set_state(ST_THINKING);
+    mc_ui_set_expression(MC_EXPR_THINKING);
+}
+
+/* The child finished writing: send the strokes. */
+static void board_submit(void)
+{
+    char *json = mc_board_answer_json();
+    if (!json) {
+        return;
+    }
+    if (s_state == ST_SPEAKING) { /* answering while Mab Cat still talks: stop talking */
+        mc_audio_play_stop();
+        send_type("interrupt");
+    }
+    stop_listening(false);
+    int sent = s_authed && s_session ? mc_ws_send_text(json, 2000) : -1;
+    ESP_LOGI(TAG, "board answer: %u bytes %s", (unsigned)strlen(json), sent < 0 ? "NOT sent" : "sent");
+    free(json);
+    if (sent < 0) {
+        mc_board_retry("Mab Cat can't reach the server. Try again.");
+        return;
+    }
+    s_board_reply_deadline_us = now_us() + (int64_t)BOARD_REPLY_MS * 1000;
+    set_state(ST_THINKING);
+    mc_ui_set_expression(MC_EXPR_THINKING);
+}
+
+/* After a result with "next": go on once the praise (a TTS stream newer than now) has been played. */
+static void board_wait_for_voice(void)
+{
+    s_board_next = true;
+    s_board_next_after = s_tts_stream;
+    s_board_next_at_us = 0;
+    s_board_next_deadline_us = now_us() + (int64_t)BOARD_NEXT_WAIT_MS * 1000;
+}
+
+static void board_next_soon(int ms)
+{
+    if (s_board_next && !s_board_next_at_us) {
+        s_board_next_at_us = now_us() + (int64_t)ms * 1000;
+    }
+}
+
+static void board_tick(int64_t now)
+{
+    bool waited = now >= s_board_next_deadline_us && !mc_audio_playing(); /* no voice came: go on anyway */
+    if (s_board_next && ((s_board_next_at_us && now >= s_board_next_at_us) || waited)) {
+        s_board_next = false;
+        board_send_simple("board_next", -1);
+    }
+    if (s_board_reply_deadline_us && now >= s_board_reply_deadline_us) {
+        s_board_reply_deadline_us = 0;
+        mc_board_retry("Let's try that again.");
+        go_ready(NULL);
+    }
+    if (s_board_close_deadline_us && now >= s_board_close_deadline_us) {
+        s_board_close_deadline_us = 0;
+        mc_board_reset();
+    }
+}
+
 static void reset_session(void)
 {
     stop_listening(false);
@@ -281,6 +397,9 @@ static void reset_session(void)
     s_quiz_options = NULL;
     mc_ui_hide_quiz();
     mc_ui_set_caption(NULL, NULL);
+    mc_ui_set_math_button(false);
+    board_forget();
+    mc_board_reset();
 }
 
 static void blocked(const char *title, const char *body)
@@ -335,6 +454,14 @@ static void on_error_msg(const cJSON *m)
         if (s_authed && s_student_id[0]) {
             send_session_start();
         }
+    } else if (!strcmp(code, "board_not_open")) {
+        board_forget();
+        mc_board_reset(); /* the server has no open problem: back to the face */
+        go_ready(NULL);
+    } else if (!strcmp(code, "bad_strokes")) {
+        s_board_reply_deadline_us = 0;
+        mc_board_retry("Let's try that again.");
+        go_ready(NULL);
     } else if (!strcmp(code, "audio_not_started")) {
         s_audio_ready = false;
         s_audio_requested = false;
@@ -412,13 +539,29 @@ static void handle_msg(const cJSON *m)
         char st[96];
         snprintf(st, sizeof(st), "Hi %s!", s_student_name);
         mc_ui_set_status(st);
+        mc_ui_set_math_button(true);
+    } else if (!strcmp(t, "board_show")) {
+        board_forget();
+        mc_ui_hide_quiz();
+        mc_board_show(m);
+    } else if (!strcmp(t, "board_result")) {
+        s_board_reply_deadline_us = 0;
+        if (mc_board_result(m)) {
+            board_wait_for_voice();
+        }
+    } else if (!strcmp(t, "board_hint")) {
+        mc_board_hint(m);
+    } else if (!strcmp(t, "board_close")) {
+        board_forget();
+        mc_board_close(m);
     } else if (!strcmp(t, "teacher_response")) {
         const char *text = jstr(m, "text");
         caption(text);
         s_expect_answer = ends_with_question(text);
         const char *audio = jstr(m, "audio_status");
         if (audio && !strcmp(audio, "disabled")) { /* no voice coming: behave as if speech finished */
-            if (s_cfg->auto_listen && s_expect_answer) {
+            board_next_soon(2500);                 /* time to read the board instead */
+            if (s_cfg->auto_listen && s_expect_answer && !mc_board_active()) {
                 start_listening();
             } else {
                 go_ready(NULL);
@@ -455,6 +598,7 @@ static void handle_msg(const cJSON *m)
         caption(jstr(m, "text"));
     } else if (!strcmp(t, "tts_error")) {
         ESP_LOGW(TAG, "TTS error: %s", jstr(m, "message") ? jstr(m, "message") : "");
+        board_next_soon(1500);
         if (s_state == ST_THINKING || s_state == ST_SPEAKING) {
             go_ready("(Mab Cat's voice is not available - read the screen)");
         }
@@ -513,6 +657,9 @@ static void handle_msg(const cJSON *m)
                           false);
     } else if (!strcmp(t, "session_ended")) {
         stop_listening(false);
+        board_forget();
+        mc_board_reset();
+        mc_ui_set_math_button(false);
         s_session = false;
         set_state(ST_ENDED);
         mc_ui_set_expression(MC_EXPR_SLEEPING);
@@ -616,6 +763,7 @@ static void tick(void)
             mc_ws_force_reconnect();
         }
     }
+    board_tick(now);
     if (now - s_last_rssi_us > 5000000) {
         s_last_rssi_us = now;
         mc_ui_set_wifi(mc_wifi_connected(), mc_wifi_rssi());
@@ -707,6 +855,30 @@ static void ui_option_cb(void *ctx, int idx)
     post(EV_OPTION, idx, 0, NULL);
 }
 
+static void ui_math_cb(void *ctx)
+{
+    (void)ctx;
+    post(EV_MATH, 0, 0, NULL);
+}
+
+static void board_submit_cb(void *ctx)
+{
+    (void)ctx;
+    post(EV_BOARD_SUBMIT, 0, 0, NULL);
+}
+
+static void board_confirm_cb(void *ctx, bool yes)
+{
+    (void)ctx;
+    post(EV_BOARD_CONFIRM, yes ? 1 : 0, 0, NULL);
+}
+
+static void board_close_cb(void *ctx)
+{
+    (void)ctx;
+    post(EV_BOARD_CLOSE, 0, 0, NULL);
+}
+
 static void console_volume(int v)
 {
     mc_audio_set_volume(v);
@@ -716,11 +888,12 @@ static void console_status(char *buf, size_t size)
 {
     snprintf(buf, size,
              "state      : %s\nwifi       : %s%s (rssi %d)\nserver     : %s\nstudent    : %s %s\nsession    : %s\n"
-             "voice      : %s",
+             "voice      : %s\nboard      : %s",
              STATE_NAMES[s_state], mc_wifi_connected() ? "connected, IP " : "not connected", mc_wifi_connected() ? s_ip : "",
              mc_wifi_rssi(), mc_ws_connected() ? (s_authed ? "connected, signed in" : "connected") : "not connected",
              s_student_id[0] ? s_student_id : "-", s_student_name, s_session ? "active" : "none",
-             s_audio_blocked ? "blocked (no parental voice consent)" : (s_audio_ready ? "ready" : "not started"));
+             s_audio_blocked ? "blocked (no parental voice consent)" : (s_audio_ready ? "ready" : "not started"),
+             mc_board_active() ? "open (math practice)" : "closed");
 }
 
 /* ------------------------------------------------------------------ app task */
@@ -795,6 +968,32 @@ static void app_task(void *arg)
             case EV_OPTION:
                 on_option(ev.arg);
                 break;
+            case EV_BOARD_SUBMIT:
+                board_submit();
+                break;
+            case EV_BOARD_CONFIRM:
+                board_send_simple("board_confirm", ev.arg);
+                s_board_reply_deadline_us = now_us() + (int64_t)BOARD_REPLY_MS * 1000;
+                break;
+            case EV_BOARD_CLOSE:
+                board_forget();
+                if (s_authed && s_session) {
+                    board_send_simple("board_close", -1); /* the server answers with board_close + stars */
+                    s_board_close_deadline_us = now_us() + (int64_t)BOARD_CLOSE_WAIT_MS * 1000;
+                } else {
+                    mc_board_reset();
+                }
+                break;
+            case EV_MATH:
+                if (s_state == ST_READY || s_state == ST_SPEAKING || s_state == ST_LISTENING) {
+                    stop_listening(false);
+                    if (s_state == ST_SPEAKING) {
+                        mc_audio_play_stop();
+                        send_type("interrupt");
+                    }
+                    board_start();
+                }
+                break;
             case EV_PLAY_STARTED:
                 s_tts_stream = ev.u32;
                 send_type("playback_started");
@@ -805,8 +1004,12 @@ static void app_task(void *arg)
                     break; /* an interrupted older stream */
                 }
                 send_type("playback_finished");
+                if (s_board_next && ev.u32 > s_board_next_after) {
+                    board_next_soon(700); /* a moment to look at the tick or the answer */
+                }
                 if (s_state == ST_SPEAKING) {
-                    if (s_cfg->auto_listen && s_expect_answer && !s_audio_blocked) {
+                    /* on the board the child writes: listen only when they tap the small face */
+                    if (s_cfg->auto_listen && s_expect_answer && !s_audio_blocked && !mc_board_active()) {
                         vTaskDelay(pdMS_TO_TICKS(250)); /* let the speaker go quiet first */
                         start_listening();
                     } else {
@@ -827,8 +1030,15 @@ esp_err_t mc_app_start(void)
     s_cfg = mc_config();
     s_q = xQueueCreate(32, sizeof(app_ev_t));
 
-    const mc_ui_callbacks_t ui_cb = {.on_tap = ui_tap_cb, .on_option = ui_option_cb};
+    const mc_ui_callbacks_t ui_cb = {.on_tap = ui_tap_cb, .on_option = ui_option_cb, .on_math = ui_math_cb};
     mc_ui_init(&ui_cb);
+    const mc_board_callbacks_t board_cb = {
+        .on_submit = board_submit_cb,
+        .on_confirm = board_confirm_cb,
+        .on_close = board_close_cb,
+        .on_face_tap = ui_tap_cb, /* tap the small face to answer by voice */
+    };
+    mc_board_init(&board_cb);
     mc_ui_set_expression(MC_EXPR_SLEEPING);
 
     esp_err_t err = mc_audio_init(s_cfg->volume, s_cfg->mic_gain_db, audio_event_cb, mic_frame_cb, NULL);

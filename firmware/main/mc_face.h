@@ -32,6 +32,13 @@ const char *mc_face_expr_name(mc_expr_t e);
 /* Create the face object (full size of parent). Call with the LVGL lock held. */
 lv_obj_t *mc_face_create(lv_obj_t *parent);
 
+/* A small copy of the face (same expression, same moving mouth), `width` px wide with the 5:3 shape
+ * of the screen. Used in the top bar of the board. LVGL lock held. */
+lv_obj_t *mc_face_create_mini(lv_obj_t *parent, int32_t width);
+
+/* Hide the full-screen face while the board covers it (nothing is drawn for a hidden face). LVGL lock held. */
+void mc_face_set_visible(bool visible);
+
 /* Change expression (LVGL lock held). SPEAKING animates the mouth. */
 void mc_face_set(mc_expr_t e);
 mc_expr_t mc_face_get(void);

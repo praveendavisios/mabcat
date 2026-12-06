@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "esp_console.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_system.h"
 #include "sdkconfig.h"
@@ -204,11 +205,29 @@ static int cmd_status(int argc, char **argv)
 {
     (void)argc;
     (void)argv;
-    char buf[384] = "status not available";
+    char buf[512] = "status not available";
     if (s_hooks.status) {
         s_hooks.status(buf, sizeof(buf));
     }
     printf("%s\n", buf);
+    return 0;
+}
+
+static int cmd_mem(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    static const struct {
+        const char *name;
+        uint32_t caps;
+    } kinds[] = {{"internal", MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT}, {"dma", MALLOC_CAP_DMA}, {"psram", MALLOC_CAP_SPIRAM}};
+    printf("%-9s %10s %10s %10s %10s\n", "memory", "total", "free", "min free", "largest");
+    for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
+        printf("%-9s %10u %10u %10u %10u\n", kinds[i].name, (unsigned)heap_caps_get_total_size(kinds[i].caps),
+               (unsigned)heap_caps_get_free_size(kinds[i].caps), (unsigned)heap_caps_get_minimum_free_size(kinds[i].caps),
+               (unsigned)heap_caps_get_largest_free_block(kinds[i].caps));
+    }
+    printf("(bytes; \"min free\" is the lowest since boot. Keep internal min free above ~30000.)\n");
     return 0;
 }
 
@@ -278,6 +297,7 @@ esp_err_t mc_console_start(const mc_console_hooks_t *hooks)
     reg("autolisten", "Listen after questions: autolisten <on|off>", cmd_autolisten);
     reg("config", "Show saved settings", cmd_config);
     reg("status", "Show Wi-Fi, server and session state", cmd_status);
+    reg("mem", "Show free memory (internal RAM and PSRAM)", cmd_mem);
     reg("reboot", "Restart the robot", cmd_reboot);
     reg("factory-reset", "Erase MabCat settings: factory-reset yes", cmd_factory_reset);
     return esp_console_start_repl(repl);

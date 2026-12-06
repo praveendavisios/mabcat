@@ -192,7 +192,22 @@ reboot
 5. Quizzes show up to 4 big answer buttons: tap one.
 6. **Tap while Mab Cat is speaking** to interrupt it and speak.
 
-In the monitor, `status` shows Wi-Fi, server, student, session and voice state.
+In the monitor, `status` shows Wi-Fi, server, student, session, voice and board state; `mem` shows free memory.
+
+### Step 7b: Math on the board
+
+1. Tap **1+2=?** (top left), or say **"Let's do maths"** (also "गणित", "കണക്ക്").
+2. The eyes change into a whiteboard with a small Mab Cat at the top. Mab Cat writes the problem, e.g.
+   **3 + 4 =**, stroke by stroke and reads it out.
+3. Write the answer in the white box with a finger, then press **Done** (or just stop for 2–3 seconds).
+4. Mab Cat reads the writing: **✓** and praise, or **✗** and a hint with counting dots (blue and orange
+   dots to count; for take-away, crossed-out dots). After two tries Mab Cat writes the answer in green and
+   goes on. A back-to-front digit gets a green example to copy. If unsure: "Did you write 7?" **Yes / No**.
+5. The next problem comes when Mab Cat has finished talking. 5 problems per round; the level goes up after
+   3 right in a row and down after 2 misses. **Tap the small face** to say the answer instead.
+6. **✕** stops the round: stars, then the face again. Answers appear in the session summary in the portal.
+
+Try the same board in the browser first: teaching console → **🧮 Math board**.
 
 ### If something is wrong
 
@@ -209,6 +224,9 @@ In the monitor, `status` shows Wi-Fi, server, student, session and voice state.
 | It doesn't hear you / words are wrong | Speak 20–40 cm away. Try `micgain 36` then `reboot`. Set the child's language with `lang ml` (or `hi`, `ta`, ...) instead of `auto`. |
 | Captions say "(Mab Cat is speaking Malayalam)" | Expected for now: the robot's font is Latin only. Fixed in milestone M2 below. |
 | "That's all for today!" | The child's daily minutes are used up (change them in the portal). |
+| Board: nothing happens after writing | Press **Done**. Still nothing after 15 s: the board says "Let's try that again"; check the server log for `board` lines. |
+| Board: "Say the answer out loud" | The server can't load its digit model (`mabixai/backend/board/digits_cnn.npz` missing): `git pull` in aivideo. |
+| Board: the 1+2=? button isn't there | It appears once a session has started (after the greeting). |
 
 When you ask me for help, paste the monitor log from boot to the problem.
 
@@ -230,6 +248,7 @@ repo (branch `claude/friendly-bardeen-44kfct`).
 |---|---|---|---|
 | **M1** | **Board bring-up**: steps 1–8 above | you, on the robot | Mab Cat teaching by voice in English and the languages the server already supports |
 | M2 | **Indic captions** | server + firmware | The server renders each caption line as a small image with a proper Indic font (correct letter shaping); the robot shows it. Malayalam, Hindi, Tamil, Kannada, ... readable on screen |
+| ✅ M3b | **Math board** | server + console + firmware (done, needs a try on the robot) | Mab Cat writes problems stroke by stroke; the child writes the answer with a finger; the server reads the handwriting (small digit network, MNIST + finger-style digits), gives hints, adapts the level. Step 7b |
 | ✅ M3 | **Language registry + better voices + Pipecat** | server (done, needs a listening test on your PC) | English, Hindi, Malayalam, Tamil, Kannada in one table; Kokoro for English, Indic Parler-TTS for the Indian languages; voice runs through a Pipecat pipeline (Silero VAD, interruption); console shows the voice |
 | ~~M4~~ | ~~Mirror mode~~ | not needed | You chose: the `/console/` page is its own AI chat teacher, not a mirror of the robot |
 | M5 | **Over-the-air updates** | firmware + server | New firmware from the portal over Wi-Fi; the board already has the two 6 MB slots for it |

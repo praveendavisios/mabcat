@@ -16,6 +16,7 @@ extern "C" {
 typedef struct {
     void (*on_tap)(void *ctx);                 /* face tapped */
     void (*on_option)(void *ctx, int index);   /* quiz option tapped */
+    void (*on_math)(void *ctx);                /* "1+2" button tapped: start math practice */
     void *ctx;
 } mc_ui_callbacks_t;
 
@@ -38,6 +39,9 @@ void mc_ui_hide_notice(void);
 
 /* Microphone level bar, 0-100; negative hides it. */
 void mc_ui_set_level(int level);
+
+/* The "1+2" button (top left) that starts math practice on the board. */
+void mc_ui_set_math_button(bool visible);
 
 /* Convert UTF-8 to what the built-in (ASCII) font can draw: curly quotes and dashes become ASCII.
  * Returns false if the text contains letters of another script (it is then not fully shown). */

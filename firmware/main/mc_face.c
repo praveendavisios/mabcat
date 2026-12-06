@@ -22,13 +22,32 @@ static const char *const NAMES[MC_EXPR_COUNT] = {
     "neutral", "happy", "excited", "thinking", "listening", "speaking", "sleeping", "concerned", "surprised",
 };
 
-static lv_obj_t *s_obj;
+static lv_obj_t *s_obj;      /* the full-screen face */
+static lv_obj_t *s_mini;     /* the small face in the board's top bar (or NULL) */
 static mc_expr_t s_expr = MC_EXPR_NEUTRAL;
 static bool s_mouth_open;
 static lv_timer_t *s_mouth_timer;
 
-/* drawing origin (face object's top-left on the screen) */
+/* Drawing origin (face object's top-left on the screen) and scale. All drawing code uses the
+ * 800 x 480 design coordinates of robot.js; the helpers below scale them for the small face. */
 static int32_t s_ox, s_oy;
+static float s_k = 1.0f;
+
+static inline int32_t SX(float v)
+{
+    return s_ox + (int32_t)lroundf(v * s_k);
+}
+
+static inline int32_t SY(float v)
+{
+    return s_oy + (int32_t)lroundf(v * s_k);
+}
+
+static inline int32_t SZ(float v) /* a size: never 0 so thin lines stay visible */
+{
+    int32_t r = (int32_t)lroundf(v * s_k);
+    return r < 1 ? 1 : r;
+}
 
 mc_expr_t mc_face_expr_from_name(const char *name)
 {
@@ -54,10 +73,10 @@ static void fill_ellipse(lv_layer_t *L, int cx, int cy, int rx, int ry, uint32_t
     d.bg_color = lv_color_hex(color);
     d.bg_opa = LV_OPA_COVER;
     d.radius = LV_RADIUS_CIRCLE;
-    d.border_width = border;
+    d.border_width = border ? SZ(border) : 0;
     d.border_color = lv_color_hex(border_color);
     d.border_opa = border ? LV_OPA_COVER : LV_OPA_TRANSP;
-    lv_area_t a = {s_ox + cx - rx, s_oy + cy - ry, s_ox + cx + rx, s_oy + cy + ry};
+    lv_area_t a = {SX(cx - rx), SY(cy - ry), SX(cx + rx), SY(cy + ry)};
     lv_draw_rect(L, &d, &a);
 }
 
@@ -70,11 +89,11 @@ static void line(lv_layer_t *L, int x1, int y1, int x2, int y2, int width, uint3
 {
     lv_draw_line_dsc_t d;
     lv_draw_line_dsc_init(&d);
-    d.p1.x = s_ox + x1;
-    d.p1.y = s_oy + y1;
-    d.p2.x = s_ox + x2;
-    d.p2.y = s_oy + y2;
-    d.width = width;
+    d.p1.x = SX(x1);
+    d.p1.y = SY(y1);
+    d.p2.x = SX(x2);
+    d.p2.y = SY(y2);
+    d.width = SZ(width);
     d.color = lv_color_hex(color);
     d.opa = opa;
     d.round_start = 1;
@@ -88,12 +107,12 @@ static void triangle(lv_layer_t *L, float x0, float y0, float x1, float y1, floa
     lv_draw_triangle_dsc_init(&d);
     d.bg_color = lv_color_hex(color);
     d.bg_opa = LV_OPA_COVER;
-    d.p[0].x = s_ox + (int32_t)lroundf(x0);
-    d.p[0].y = s_oy + (int32_t)lroundf(y0);
-    d.p[1].x = s_ox + (int32_t)lroundf(x1);
-    d.p[1].y = s_oy + (int32_t)lroundf(y1);
-    d.p[2].x = s_ox + (int32_t)lroundf(x2);
-    d.p[2].y = s_oy + (int32_t)lroundf(y2);
+    d.p[0].x = SX(x0);
+    d.p[0].y = SY(y0);
+    d.p[1].x = SX(x1);
+    d.p[1].y = SY(y1);
+    d.p[2].x = SX(x2);
+    d.p[2].y = SY(y2);
     lv_draw_triangle(L, &d);
 }
 
@@ -110,25 +129,25 @@ static void curve(lv_layer_t *L, int mx, int my, int h, int s, bulge_t dir, int 
     lv_draw_arc_dsc_t d;
     lv_draw_arc_dsc_init(&d);
     d.color = lv_color_hex(color);
-    d.width = width;
+    d.width = SZ(width);
     d.rounded = 1;
     d.opa = LV_OPA_COVER;
-    d.radius = (uint16_t)lroundf(R + width / 2.0f); /* LVGL radius is the outer edge */
+    d.radius = (uint16_t)lroundf((R + width / 2.0f) * s_k); /* LVGL radius is the outer edge */
     float base;
     switch (dir) {
     case BULGE_UP:
-        d.center.x = s_ox + mx;
-        d.center.y = s_oy + (int32_t)lroundf(my - s + R);
+        d.center.x = SX(mx);
+        d.center.y = SY(my - s + R);
         base = 270.0f;
         break;
     case BULGE_DOWN:
-        d.center.x = s_ox + mx;
-        d.center.y = s_oy + (int32_t)lroundf(my + s - R);
+        d.center.x = SX(mx);
+        d.center.y = SY(my + s - R);
         base = 90.0f;
         break;
     default: /* BULGE_RIGHT: vertical chord */
-        d.center.x = s_ox + (int32_t)lroundf(mx + s - R);
-        d.center.y = s_oy + my;
+        d.center.x = SX(mx + s - R);
+        d.center.y = SY(my);
         base = 360.0f;
         break;
     }
@@ -139,13 +158,16 @@ static void curve(lv_layer_t *L, int mx, int my, int h, int s, bulge_t dir, int 
 
 static void text(lv_layer_t *L, int x, int y_baseline, const char *t, const lv_font_t *font, uint32_t color)
 {
+    if (s_k < 0.5f) {
+        return; /* no font that small: the small face shows sleep without the "z z" */
+    }
     lv_draw_label_dsc_t d;
     lv_draw_label_dsc_init(&d);
     d.text = t;
     d.font = font;
     d.color = lv_color_hex(color);
     int32_t h = lv_font_get_line_height(font);
-    lv_area_t a = {s_ox + x, s_oy + y_baseline - h, s_ox + x + 120, s_oy + y_baseline};
+    lv_area_t a = {SX(x), SY(y_baseline) - h, SX(x) + 120, SY(y_baseline)};
     lv_draw_label(L, &d, &a);
 }
 
@@ -233,6 +255,7 @@ static void draw_face(lv_event_t *ev)
     lv_obj_get_coords(obj, &c);
     s_ox = c.x1;
     s_oy = c.y1;
+    s_k = (float)lv_area_get_width(&c) / 800.0f;
     mc_expr_t e = s_expr;
 
     /* screen + bezel */
@@ -242,8 +265,8 @@ static void draw_face(lv_event_t *ev)
     bg.bg_opa = LV_OPA_COVER;
     lv_draw_rect(L, &bg, &c);
     bg.bg_color = lv_color_hex(C_SCREEN);
-    bg.radius = 110;
-    lv_area_t inner = {c.x1 + 6, c.y1 + 6, c.x2 - 6, c.y2 - 6};
+    bg.radius = SZ(110);
+    lv_area_t inner = {c.x1 + SZ(6), c.y1 + SZ(6), c.x2 - SZ(6), c.y2 - SZ(6)};
     lv_draw_rect(L, &bg, &inner);
 
     /* brows */
@@ -280,32 +303,66 @@ static void draw_face(lv_event_t *ev)
 
 /* ------------------------------------------------------------------ public */
 
+static void invalidate_mouth(lv_obj_t *obj)
+{
+    if (!obj) {
+        return; /* hidden objects are skipped by LVGL itself */
+    }
+    lv_area_t c, a;
+    lv_obj_get_coords(obj, &c);
+    float k = (float)lv_area_get_width(&c) / 800.0f;
+    a.x1 = c.x1 + (int32_t)(340 * k);
+    a.y1 = c.y1 + (int32_t)(340 * k);
+    a.x2 = c.x1 + (int32_t)(460 * k) + 1;
+    a.y2 = c.y1 + (int32_t)(420 * k) + 1;
+    lv_obj_invalidate_area(obj, &a); /* redraw only the mouth */
+}
+
 static void mouth_tick(lv_timer_t *t)
 {
     (void)t;
     s_mouth_open = !s_mouth_open;
-    if (s_obj) {
-        lv_area_t c, a;
-        lv_obj_get_coords(s_obj, &c);
-        a.x1 = c.x1 + 340;
-        a.y1 = c.y1 + 340;
-        a.x2 = c.x1 + 460;
-        a.y2 = c.y1 + 420;
-        lv_obj_invalidate_area(s_obj, &a); /* redraw only the mouth */
+    invalidate_mouth(s_obj);
+    invalidate_mouth(s_mini);
+}
+
+static lv_obj_t *face_obj(lv_obj_t *parent)
+{
+    lv_obj_t *o = lv_obj_create(parent);
+    lv_obj_remove_style_all(o);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(o, draw_face, LV_EVENT_DRAW_MAIN, NULL);
+    if (!s_mouth_timer) {
+        s_mouth_timer = lv_timer_create(mouth_tick, 160, NULL);
+        lv_timer_pause(s_mouth_timer);
     }
+    return o;
 }
 
 lv_obj_t *mc_face_create(lv_obj_t *parent)
 {
-    s_obj = lv_obj_create(parent);
-    lv_obj_remove_style_all(s_obj);
+    s_obj = face_obj(parent);
     lv_obj_set_size(s_obj, lv_pct(100), lv_pct(100));
-    lv_obj_remove_flag(s_obj, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(s_obj, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(s_obj, draw_face, LV_EVENT_DRAW_MAIN, NULL);
-    s_mouth_timer = lv_timer_create(mouth_tick, 160, NULL);
-    lv_timer_pause(s_mouth_timer);
     return s_obj;
+}
+
+lv_obj_t *mc_face_create_mini(lv_obj_t *parent, int32_t width)
+{
+    s_mini = face_obj(parent);
+    lv_obj_set_size(s_mini, width, width * 480 / 800);
+    return s_mini;
+}
+
+void mc_face_set_visible(bool visible)
+{
+    if (s_obj) {
+        if (visible) {
+            lv_obj_remove_flag(s_obj, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(s_obj, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
 }
 
 void mc_face_set(mc_expr_t e)
@@ -325,6 +382,9 @@ void mc_face_set(mc_expr_t e)
     }
     if (s_obj) {
         lv_obj_invalidate(s_obj);
+    }
+    if (s_mini) {
+        lv_obj_invalidate(s_mini);
     }
 }
 

@@ -64,7 +64,8 @@ reboot
 | `volume <0-100>` | Speaker volume (applied at once). |
 | `micgain <0-37>` | Microphone gain in dB (after reboot). |
 | `autolisten on\|off` | Start listening by itself after Mab Cat asks a question. |
-| `config` / `status` | Show settings (token masked) / Wi-Fi, server and session state. |
+| `config` / `status` | Show settings (token masked) / Wi-Fi, server, session and board state. |
+| `mem` | Free memory: internal RAM, DMA and PSRAM (now, lowest since boot, largest block). |
 | `reboot` / `factory-reset yes` | Restart / erase all MabCat settings. |
 
 Settings are stored in NVS (namespace `mabcat`) and survive reflashing. Only the device token is stored,
@@ -79,10 +80,24 @@ never a dashboard password or admin key; if a robot is lost, rotate or delete it
 | `main/mc_ws.c` | WebSocket client (reconnects, reassembles fragmented messages into PSRAM) |
 | `main/mc_proto.c` | 12-byte binary audio frame header `"MC" ver kind stream_id seq` (same as server `protocol.py`) |
 | `main/mc_audio.c` | Speaker playback (1 MB PSRAM buffer, 300 ms prebuffer) and 16 kHz mono mic capture in 100 ms frames |
-| `main/mc_face.c`, `main/mc_ui.c` | The face, status bar, captions, quiz buttons, mic level bar, full-screen notices |
+| `main/mc_face.c`, `main/mc_ui.c` | The face (full size, and small for the board's top bar), status bar, captions, quiz buttons, "1+2=?" math button, mic level bar, full-screen notices |
+| `main/mc_board.c` | Mab Cat's board: writes the problem stroke by stroke, the child writes the answer with a finger, ✓/✗, hints, Yes/No, stars |
 | `main/mc_wifi.c`, `main/mc_config.c`, `main/mc_console.c` | Wi-Fi station, NVS settings, USB console commands |
 | `components/` | Board drivers from Waveshare's examples (Apache-2.0); see `components/README.md` |
 | `test/host/` | Host tests: `./test/host/run.sh [path/to/aivideo]` checks the frame format against the server code |
+| `test/host/board_sim/` | The board on your PC: the real `mc_board.c` + `mc_face.c` on LVGL, played against the server code, with screenshots (see its README) |
+
+## Math board
+
+When the child says "let's do maths" or taps **1+2=?**, the face turns into a whiteboard with a small Mab Cat
+in the top bar. Mab Cat writes the problem ("3 + 4 =") stroke by stroke; the child writes the answer in the
+box with a finger and presses **Done** (or just stops for 2.5 s). The robot sends the finger strokes (a few
+hundred bytes); the server reads the handwriting and decides; the robot shows ✓ or ✗, counting dots as a
+hint, or the answer in green after two tries, and goes on when Mab Cat has finished speaking. Tap the small
+face to answer by voice instead; ✕ ends the round (stars, then the face again).
+Protocol: aivideo `docs/mabcat/WEBSOCKET_PROTOCOL.md` section 7. The board needs about 30 KB of PSRAM and
+reads the touch panel every 10 ms while it is open (33 ms otherwise). Auto-listen is off on the board: children
+often think aloud while they write.
 
 Audio is half duplex: the microphone is off while Mab Cat speaks, so it never hears itself. Both codecs share
 one I2S bus, so speaker and microphone both run at 16 kHz (the firmware asks the server for 16 kHz TTS).

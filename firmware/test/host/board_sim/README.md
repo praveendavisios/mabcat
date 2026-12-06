@@ -1,0 +1,29 @@
+# Mab Cat's board on your PC
+
+Runs the robot's real board code (`main/mc_board.c`, `main/mc_face.c`) on LVGL 9.2 on your computer, with
+an 800 x 480 screen in memory, a scripted finger and the real server code (problems, Mab Cat's writing and
+the handwriting reader from aivideo). It plays a short round and checks every step:
+
+* the problem is written, ids match, a tap outside the box sends nothing;
+* a finger-written answer is sent after the pause, within the server's limits, and read correctly;
+* ✓ for right, ✗ + counting dots for wrong, the answer in green after two tries;
+* "Did you write 10?" with Yes / No, Clear, ✕, the stars, and the face again;
+* after each step, what the robot redrew piece by piece equals a full redraw (no missing ink or strokes).
+
+Screenshots of each step and `board_round.png` (all of them) go to `shots/`.
+
+```bash
+cd ~/Projects/robotics/mabcat/firmware && . ~/esp/esp-idf/export.sh && ./test/host/board_sim/build.sh
+```
+
+```bash
+cd ~/Projects/robotics/mabcat/firmware && ~/Projects/Videos/ai\ video/.venv/bin/python test/host/board_sim/run_board_sim.py ~/Projects/Videos/ai\ video
+```
+
+`build.sh` needs a C compiler, LVGL (in `managed_components/lvgl__lvgl` after the first `idf.py build`, or
+pass its path) and cJSON from ESP-IDF (`$IDF_PATH`, set by `export.sh`). The first build compiles LVGL once
+(about a minute). The Python run needs numpy (the aivideo venv has it) and Pillow for PNGs (else PPM files).
+
+Files: `sim.c` (the screen, touch and clock; commands on stdin), `lv_conf.h` (same colour depth, fonts and
+refresh period as the robot), `stubs/` (tiny stand-ins for the ESP-IDF headers the board code uses),
+`run_board_sim.py` (the round).
