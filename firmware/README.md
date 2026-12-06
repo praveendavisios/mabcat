@@ -153,6 +153,9 @@ the default) works on her echo-cancelled signal (`main/mc_aec.c`):
   (`status` shows the same). Host test with simulated voices: `test/host/run.sh` (results in
   `docs/VOICE_FIRST.md` of aivideo). A speaker driven into distortion leaves echo the filter cannot
   remove: if she stops by herself, lower `volume` or turn `bargein off`.
+* The canceller's 38 KB live in PSRAM; internal RAM is kept for Wi-Fi, DMA and task stacks. The boot
+  log shows `memory: internal X KB free ...`; `mem` shows the lowest since boot (keep it above ~30 KB).
+  If something fails at start-up, the screen still turns on and the log says what failed (no restart loop).
 
 Both codecs share one I2S bus, so speaker and microphone both run at 16 kHz (the firmware asks the server
 for 16 kHz TTS).

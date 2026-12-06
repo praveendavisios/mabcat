@@ -7,6 +7,7 @@
 #include "esp_codec_dev.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_memory_utils.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -42,6 +43,7 @@ static volatile bool s_stream_ended;
 static volatile uint32_t s_flush_gen;     /* bumped by mc_audio_play_stop() */
 static volatile uint32_t s_flush_done;    /* last generation the playback task has flushed */
 static volatile bool s_playing;
+static bool s_ready;                      /* mc_audio_init() succeeded: without it every call does nothing */
 
 /* capture state */
 static volatile bool s_mic_on;
@@ -169,6 +171,9 @@ static void play_task(void *arg)
 
 void mc_audio_play_begin(uint32_t stream_id, int sample_rate)
 {
+    if (!s_ready) {
+        return;
+    }
     if (sample_rate != MC_AUDIO_SAMPLE_RATE) {
         ESP_LOGW(TAG, "TTS at %d Hz but codec runs at %d Hz; request tts_sample_rate=16000", sample_rate,
                  MC_AUDIO_SAMPLE_RATE);
@@ -187,6 +192,9 @@ void mc_audio_play_begin(uint32_t stream_id, int sample_rate)
 
 void mc_audio_play_push(uint32_t stream_id, const uint8_t *pcm, size_t len)
 {
+    if (!s_ready) {
+        return;
+    }
     size_t off = 0;
     int stalls = 0;
     while (off < len && stream_id == s_stream && s_flush_done == s_flush_gen) {
@@ -205,7 +213,7 @@ void mc_audio_play_push(uint32_t stream_id, const uint8_t *pcm, size_t len)
 
 void mc_audio_play_end(uint32_t stream_id)
 {
-    if (stream_id == s_stream) {
+    if (s_ready && stream_id == s_stream) {
         s_stream_ended = true;
         xTaskNotifyGive(s_play_task);
     }
@@ -213,6 +221,9 @@ void mc_audio_play_end(uint32_t stream_id)
 
 void mc_audio_play_stop(void)
 {
+    if (!s_ready) {
+        return;
+    }
     s_stream = 0;
     s_stream_ended = true;
     s_flush_gen++;
@@ -391,7 +402,7 @@ void mc_audio_mic_stream(bool on)
         s_mic_start = true; /* the microphone task sends the kept frames first (the child's first words) */
     }
     s_mic_on = on;
-    if (!on) {
+    if (!on && s_mic_q) {
         xQueueReset(s_mic_q);
     }
 }
@@ -453,25 +464,34 @@ esp_err_t mc_audio_init(int volume, int mic_gain_db, mc_audio_event_cb_t ev_cb, 
     uint8_t *sb_storage = heap_caps_malloc(PLAY_BUF_BYTES + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     s_mic_slots = heap_caps_malloc(MIC_SLOTS * MC_MIC_FRAME_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     uint8_t *q_storage = heap_caps_malloc(MIC_QUEUE_LEN * sizeof(int16_t *), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    /* the echo filter runs 16000 times a second: internal RAM if there is room (~40 KB), else PSRAM */
-    s_aec = heap_caps_malloc(sizeof(mc_aec_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    bool aec_internal = s_aec != NULL;
+    /* The echo canceller (~38 KB) lives in PSRAM. Internal RAM is kept for Wi-Fi, DMA and task stacks: with
+     * the canceller there, the app task had no room for its stack and the robot restarted at boot. The part
+     * it works on each 20 ms (~3 KB) stays in the data cache, so PSRAM costs little time. */
+    s_aec = heap_caps_malloc(sizeof(mc_aec_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_aec) {
-        s_aec = heap_caps_malloc(sizeof(mc_aec_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        s_aec = heap_caps_malloc(sizeof(mc_aec_t), MALLOC_CAP_8BIT);
     }
     if (!sb_storage || !s_mic_slots || !q_storage || !s_aec) {
+        ESP_LOGE(TAG, "audio buffers: out of memory");
         return ESP_ERR_NO_MEM;
     }
     mc_aec_init(s_aec);
     mc_barge_init(&s_barge);
-    ESP_LOGI(TAG, "echo canceller: %u bytes in %s RAM", (unsigned)sizeof(mc_aec_t), aec_internal ? "internal" : "PSRAM");
+    ESP_LOGI(TAG, "echo canceller: %u bytes in %s", (unsigned)sizeof(mc_aec_t),
+             esp_ptr_external_ram(s_aec) ? "PSRAM" : "internal RAM");
     s_sb = xStreamBufferCreateStatic(PLAY_BUF_BYTES, 1, sb_storage, &s_sb_struct);
     s_mic_q = xQueueCreateStatic(MIC_QUEUE_LEN, sizeof(int16_t *), q_storage, &s_mic_q_struct);
 
     /* LVGL runs on core 1; keep audio on core 0 with Wi-Fi. */
-    xTaskCreatePinnedToCore(play_task, "mc_play", 4096, NULL, 7, &s_play_task, 0);
-    xTaskCreatePinnedToCore(mic_task, "mc_mic", 6144, NULL, 6, NULL, 0);
-    xTaskCreatePinnedToCore(mic_tx_task, "mc_mic_tx", 4096, NULL, 5, NULL, 0);
+    if (xTaskCreatePinnedToCore(play_task, "mc_play", 4096, NULL, 7, &s_play_task, 0) != pdPASS ||
+        xTaskCreatePinnedToCore(mic_task, "mc_mic", 6144, NULL, 6, NULL, 0) != pdPASS ||
+        xTaskCreatePinnedToCore(mic_tx_task, "mc_mic_tx", 4096, NULL, 5, NULL, 0) != pdPASS) {
+        ESP_LOGE(TAG, "audio tasks: not enough internal RAM (%u bytes free, largest block %u)",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+        return ESP_ERR_NO_MEM;
+    }
+    s_ready = true;
     ESP_LOGI(TAG, "audio ready: 16 kHz, volume %d, mic gain %d dB", volume, mic_gain_db);
     return ESP_OK;
 }

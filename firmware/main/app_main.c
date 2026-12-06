@@ -40,7 +40,11 @@ void app_main(void)
     esp_lcd_panel_handle_t panel = waveshare_esp32_s3_rgb_lcd_init();
     ESP_ERROR_CHECK(lvgl_port_init(panel, tp));
 
-    ESP_ERROR_CHECK(mc_app_start());
+    /* Never restart in a loop with a dark screen: if something fails, the screen and the log say what. */
+    esp_err_t err = mc_app_start();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "start failed (%s): see the lines above", esp_err_to_name(err));
+    }
 
     waveshare_rgb_lcd_bl_on();
 }

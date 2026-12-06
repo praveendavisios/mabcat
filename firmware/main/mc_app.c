@@ -5,6 +5,7 @@
 #include <string.h>
 #include "cJSON.h"
 #include "esp_app_desc.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -85,6 +86,11 @@ typedef struct {
 } app_ev_t;
 
 static QueueHandle_t s_q;
+/* The app task's stack is reserved when the firmware is built: a stack taken from the heap at start-up
+ * could fail when Wi-Fi, the screen and audio have used the internal RAM (the robot then restarted). */
+#define APP_STACK_BYTES 8192
+static StackType_t s_app_stack[APP_STACK_BYTES];
+static StaticTask_t s_app_tcb;
 static app_state_t s_state = ST_SETUP;
 static const mc_config_t *s_cfg;
 static bool s_ws_started;
@@ -1441,6 +1447,11 @@ esp_err_t mc_app_start(void)
         mc_wifi_start(s_cfg->wifi_ssid, s_cfg->wifi_pass, wifi_cb, NULL);
     }
 
-    BaseType_t ok = xTaskCreatePinnedToCore(app_task, "mc_app", 8192, NULL, 5, NULL, 0);
-    return ok == pdPASS ? ESP_OK : ESP_FAIL;
+    TaskHandle_t task = xTaskCreateStaticPinnedToCore(app_task, "mc_app", APP_STACK_BYTES, NULL, 5, s_app_stack,
+                                                      &s_app_tcb, 0);
+    ESP_LOGI(TAG, "memory: internal %u KB free (largest block %u KB), PSRAM %u KB free (console: mem)",
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+    return task ? ESP_OK : ESP_FAIL;
 }
