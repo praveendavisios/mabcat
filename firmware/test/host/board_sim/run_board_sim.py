@@ -153,6 +153,13 @@ def main():
     shot("02_problem")
     check(sim.cmd("state") == f"active=1 id={p.id}", "board open with the problem's id")
 
+    print("1b. Hands-free: the microphone level shows under the problem")
+    sim.cmd("level 20")
+    redraw_ok("mic level")
+    shot("02b_listening")
+    sim.cmd("level -1")
+    redraw_ok("mic level hidden")
+
     print("2. Tapping outside the box asks for the box")
     sim.cmd("tap 200 300")
     sim.cmd("run 100")

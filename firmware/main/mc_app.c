@@ -22,7 +22,8 @@
 static const char *TAG = "mc_app";
 
 #define MIC_STREAM_ID        1
-#define LISTEN_NO_SPEECH_MS  8000    /* stop listening if nobody speaks */
+#define LISTEN_NO_SPEECH_MS  8000    /* stop listening if nobody speaks (autolisten question/off) */
+#define LISTEN_IDLE_MS       120000  /* hands-free: rest after 2 minutes with nobody talking */
 #define LISTEN_MAX_MS        20000   /* longest utterance we stream */
 #define CLOSE_AUTH_FAILED    4401    /* server close code for a rejected token */
 #define BOARD_REPLY_MS       15000   /* no board_result this long after an answer: let the child retry */
@@ -65,6 +66,7 @@ typedef enum {
     EV_BOARD_CONFIRM,  /* arg: 1 yes, 0 no */
     EV_BOARD_CLOSE,    /* X on the board */
     EV_MATH,           /* the math button on the face screen */
+    EV_BARGE_IN,       /* the child talked over Mab Cat (voice barge-in) */
 } ev_type_t;
 
 typedef struct {
@@ -242,9 +244,48 @@ static void stop_listening(bool tell_server)
     s_listen_pending = false;
     mc_audio_mic_stream(false);
     mc_ui_set_level(-1);
+    mc_board_set_level(-1);
     if (was && tell_server && s_audio_ready) {
         send_type("speech_ended"); /* the child finished (push-to-talk released) */
     }
+}
+
+static bool hands_free(void)
+{
+    return s_cfg->listen_mode == MC_LISTEN_ALWAYS;
+}
+
+/* Open the microphone by itself after Mab Cat has spoken? Hands-free: always, also while the board is
+ * open (the server ignores the child reading the problem aloud). "question": after questions, not on
+ * the board. */
+static bool listen_after_reply(void)
+{
+    if (s_audio_blocked || !s_session) {
+        return false;
+    }
+    if (hands_free()) {
+        return true;
+    }
+    return s_cfg->listen_mode == MC_LISTEN_QUESTION && s_expect_answer && !mc_board_active();
+}
+
+/* A finished utterance (transcript in, or the child is done): hands-free keeps the microphone open for
+ * the next one; otherwise wait for Mab Cat's reply. */
+static void utterance_done(bool tell_server)
+{
+    if (hands_free() && s_streaming) {
+        if (tell_server && s_audio_ready) {
+            send_type("speech_ended");
+        }
+        s_speech_detected = false;
+        s_listen_deadline_us = now_us() + (int64_t)LISTEN_IDLE_MS * 1000;
+        mc_ui_set_status("Listening...");
+        return;
+    }
+    stop_listening(tell_server);
+    set_state(ST_THINKING);
+    mc_ui_set_expression(MC_EXPR_THINKING);
+    mc_ui_set_status("Thinking...");
 }
 
 static void go_ready(const char *status)
@@ -264,11 +305,12 @@ static void start_listening(void)
         return;
     }
     s_speech_detected = false;
-    s_listen_deadline_us = now_us() + (int64_t)LISTEN_NO_SPEECH_MS * 1000;
+    s_listen_deadline_us = now_us() + (int64_t)(hands_free() ? LISTEN_IDLE_MS : LISTEN_NO_SPEECH_MS) * 1000;
     set_state(ST_LISTENING);
     mc_ui_set_expression(MC_EXPR_LISTENING);
-    mc_ui_set_status("Listening...");
+    mc_ui_set_status(hands_free() ? "Listening... (tap me to pause)" : "Listening...");
     mc_ui_set_level(0);
+    mc_board_set_level(0);
     if (s_audio_ready) {
         s_streaming = true;
         mc_audio_mic_stream(true);
@@ -561,7 +603,9 @@ static void handle_msg(const cJSON *m)
         const char *audio = jstr(m, "audio_status");
         if (audio && !strcmp(audio, "disabled")) { /* no voice coming: behave as if speech finished */
             board_next_soon(2500);                 /* time to read the board instead */
-            if (s_cfg->auto_listen && s_expect_answer && !mc_board_active()) {
+            if (s_state == ST_LISTENING && s_streaming) {
+                /* hands-free and still listening: nothing to do */
+            } else if (listen_after_reply()) {
                 start_listening();
             } else {
                 go_ready(NULL);
@@ -633,10 +677,7 @@ static void handle_msg(const cJSON *m)
         }
     } else if (!strcmp(t, "final_transcript") || !strcmp(t, "student_transcript")) {
         if (s_state == ST_LISTENING) {
-            stop_listening(false);
-            set_state(ST_THINKING);
-            mc_ui_set_expression(MC_EXPR_THINKING);
-            mc_ui_set_status("Thinking...");
+            utterance_done(false);
         }
         if (!strcmp(t, "student_transcript")) {
             char buf[240];
@@ -644,10 +685,15 @@ static void handle_msg(const cJSON *m)
             mc_ui_set_caption(buf, "(you spoke)");
         }
     } else if (!strcmp(t, "transcription_error")) {
-        stop_listening(false);
-        mc_ui_set_expression(MC_EXPR_CONCERNED);
-        go_ready("Sorry, I didn't catch that. Tap me to try again");
-        mc_ui_set_expression(MC_EXPR_CONCERNED);
+        if (hands_free() && s_state == ST_LISTENING && s_streaming) {
+            s_speech_detected = false;
+            mc_ui_set_status("Sorry, I didn't catch that. Say it again");
+        } else {
+            stop_listening(false);
+            mc_ui_set_expression(MC_EXPR_CONCERNED);
+            go_ready("Sorry, I didn't catch that. Tap me to try again");
+            mc_ui_set_expression(MC_EXPR_CONCERNED);
+        }
     } else if (!strcmp(t, "usage_limit_reached")) {
         reset_session();
         set_state(ST_LIMIT);
@@ -689,13 +735,10 @@ static void on_tap(void)
         break;
     case ST_LISTENING:
         if (s_speech_detected) {
-            stop_listening(true);
-            set_state(ST_THINKING);
-            mc_ui_set_expression(MC_EXPR_THINKING);
-            mc_ui_set_status("Thinking...");
+            utterance_done(true); /* "I'm done talking" */
         } else {
-            stop_listening(false);
-            go_ready(NULL);
+            stop_listening(false); /* pause listening; tap again to talk */
+            go_ready(hands_free() ? "Paused - tap me to talk" : NULL);
         }
         break;
     case ST_ENDED:
@@ -739,16 +782,15 @@ static void tick(void)
 {
     int64_t now = now_us();
     if (s_state == ST_LISTENING) {
-        mc_ui_set_level(s_streaming ? mc_audio_mic_level() : 0);
+        int level = s_streaming ? mc_audio_mic_level() : 0;
+        mc_ui_set_level(level);
+        mc_board_set_level(level);
         if (now > s_listen_deadline_us) {
             if (s_speech_detected) {
-                stop_listening(true);
-                set_state(ST_THINKING);
-                mc_ui_set_expression(MC_EXPR_THINKING);
-                mc_ui_set_status("Thinking...");
+                utterance_done(true); /* a very long utterance: let the server answer it */
             } else {
                 stop_listening(false);
-                go_ready(NULL);
+                go_ready(hands_free() ? "Resting - tap me to talk" : NULL);
             }
         }
     }
@@ -827,7 +869,10 @@ static void ws_on_binary(void *ctx, const uint8_t *data, size_t len)
 static void audio_event_cb(mc_audio_event_t ev, uint32_t sid, void *ctx)
 {
     (void)ctx;
-    post(ev == MC_AUDIO_EV_PLAYBACK_STARTED ? EV_PLAY_STARTED : EV_PLAY_FINISHED, 0, sid, NULL);
+    post(ev == MC_AUDIO_EV_PLAYBACK_STARTED  ? EV_PLAY_STARTED
+         : ev == MC_AUDIO_EV_PLAYBACK_FINISHED ? EV_PLAY_FINISHED
+                                               : EV_BARGE_IN,
+         0, sid, NULL);
 }
 
 /* mic_tx task: one 100 ms frame -> one binary WebSocket message */
@@ -998,18 +1043,29 @@ static void app_task(void *arg)
                 s_tts_stream = ev.u32;
                 send_type("playback_started");
                 set_state(ST_SPEAKING);
+                mc_audio_barge_in(s_cfg->barge_in && !s_audio_blocked);
+                break;
+            case EV_BARGE_IN:
+                /* the child talked over Mab Cat (voice barge-in): stop, and send what they said */
+                mc_audio_barge_in(false);
+                if (s_state == ST_SPEAKING && s_session) {
+                    mc_audio_play_stop();
+                    send_type("interrupt");
+                    start_listening();
+                    mc_ui_set_status("Yes? I'm listening...");
+                }
                 break;
             case EV_PLAY_FINISHED:
                 if (ev.u32 != s_tts_stream) {
                     break; /* an interrupted older stream */
                 }
                 send_type("playback_finished");
+                mc_audio_barge_in(false);
                 if (s_board_next && ev.u32 > s_board_next_after) {
                     board_next_soon(700); /* a moment to look at the tick or the answer */
                 }
                 if (s_state == ST_SPEAKING) {
-                    /* on the board the child writes: listen only when they tap the small face */
-                    if (s_cfg->auto_listen && s_expect_answer && !s_audio_blocked && !mc_board_active()) {
+                    if (listen_after_reply()) {
                         vTaskDelay(pdMS_TO_TICKS(250)); /* let the speaker go quiet first */
                         start_listening();
                     } else {

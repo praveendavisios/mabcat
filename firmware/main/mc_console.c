@@ -169,14 +169,40 @@ static int cmd_micgain(int argc, char **argv)
     return saved();
 }
 
+static const char *const LISTEN_NAMES[] = {"off", "question", "always"};
+
 static int cmd_autolisten(int argc, char **argv)
+{
+    int mode = -1;
+    for (int i = 0; argc == 2 && i < 3; i++) {
+        if (!strcmp(argv[1], LISTEN_NAMES[i])) {
+            mode = i;
+        }
+    }
+    if (argc == 2 && !strcmp(argv[1], "on")) {
+        mode = MC_LISTEN_ALWAYS;
+    }
+    if (mode < 0) {
+        printf("usage: autolisten <always|question|off>\n"
+               "  always   : hands-free, listen after every reply and while the board is open (default)\n"
+               "  question : listen after Mab Cat asks a question\n"
+               "  off      : tap Mab Cat to talk\n");
+        return 1;
+    }
+    mc_config()->listen_mode = (uint8_t)mode;
+    return saved();
+}
+
+static int cmd_bargein(int argc, char **argv)
 {
     bool on;
     if (argc != 2 || parse_on_off(argv[1], &on)) {
-        printf("usage: autolisten <on|off>   listen automatically after Mab Cat asks a question\n");
+        printf("usage: bargein <on|off>   experimental: talking over Mab Cat stops her (tapping always does)\n"
+               "  She stops only when your voice is clearly louder than her own voice at the microphone,\n"
+               "  so speak up, close to the robot. Turn it off if she stops by herself.\n");
         return 1;
     }
-    mc_config()->auto_listen = on;
+    mc_config()->barge_in = on;
     return saved();
 }
 
@@ -193,7 +219,8 @@ static int cmd_config(int argc, char **argv)
     printf("token       : %s%.*s\n", tl ? "****" : "(not set)", tl > 4 ? 4 : 0, tl > 4 ? c->device_token + tl - 4 : "");
     printf("student     : %s\n", c->student_id[0] ? c->student_id : "(linked in dashboard)");
     printf("language    : %s\n", c->language);
-    printf("volume      : %u   micgain: %u dB   autolisten: %s\n", c->volume, c->mic_gain_db, c->auto_listen ? "on" : "off");
+    printf("volume      : %u   micgain: %u dB   autolisten: %s   bargein: %s\n", c->volume, c->mic_gain_db,
+           LISTEN_NAMES[c->listen_mode > 2 ? 2 : c->listen_mode], c->barge_in ? "on" : "off");
     const char *missing = NULL;
     if (!mc_config_is_complete(&missing)) {
         printf("NOT READY   : set `%s` next (see `help`)\n", missing);
@@ -291,10 +318,11 @@ esp_err_t mc_console_start(const mc_console_hooks_t *hooks)
     reg("tls", "Use wss:// (on) or ws:// (off): tls <on|off>", cmd_tls);
     reg("device", "Set device id and token from the dashboard: device <id> <token>", cmd_device);
     reg("student", "Choose the student: student <student_id|linked>", cmd_student);
-    reg("lang", "Speech language hint: lang <auto|en|ml|hi|ta|kn|...>", cmd_lang);
+    reg("lang", "Speech language hint: lang <auto|en|ml|hi|ta|kn|te|...>", cmd_lang);
     reg("volume", "Speaker volume: volume <0-100>", cmd_volume);
     reg("micgain", "Microphone gain: micgain <0-37>", cmd_micgain);
-    reg("autolisten", "Listen after questions: autolisten <on|off>", cmd_autolisten);
+    reg("autolisten", "When to listen: autolisten <always|question|off>", cmd_autolisten);
+    reg("bargein", "Voice stops Mab Cat (experimental): bargein <on|off>", cmd_bargein);
     reg("config", "Show saved settings", cmd_config);
     reg("status", "Show Wi-Fi, server and session state", cmd_status);
     reg("mem", "Show free memory (internal RAM and PSRAM)", cmd_mem);

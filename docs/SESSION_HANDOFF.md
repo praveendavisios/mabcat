@@ -256,10 +256,11 @@ Robot commands, typed at the `mabcat>` prompt in the monitor (no `cd`):
 | `server 192.168.x.x 8000` | Your PC's LAN IP from `hostname -I` |
 | `device mabcat-001 mcd_...` | Device id + token from the portal (token shown once; rotate if lost) |
 | `student linked` | Use the child linked to the device |
-| `lang en` / `ml` / `hi` / `ta` / `kn` / `auto` | Speech language |
+| `lang en` / `ml` / `hi` / `ta` / `kn` / `te` / `auto` | Speech language |
 | `volume 0-100` | Speaker volume |
 | `micgain 0-37` | Microphone gain (after `reboot`) |
-| `autolisten on` / `off` | Listen automatically after questions |
+| `autolisten always` / `question` / `off` | Hands-free (default) / after questions / tap to talk |
+| `bargein on` / `off` | Experimental: the child's voice stops Mab Cat (touch always does) |
 | `config` | Show saved settings |
 | `status` | Wi-Fi, server, session, voice, board state |
 | `mem` | Free memory (internal RAM, PSRAM) |

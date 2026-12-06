@@ -11,6 +11,7 @@
  *   shot FILE      save the screen as a binary PPM
  *   check          redraw everything and compare with the screen (finds missed partial redraws)
  *   expr NAME      change Mab Cat's expression
+ *   level N        microphone level 0-100 in the top bar (-1 hides it)
  *
  * Every command answers one line "OK ..." (or "ERR ..."); callbacks print "EVENT ..." lines first.
  */
@@ -243,6 +244,10 @@ int main(void)
             }
             free(before);
             printf("OK diff=%d\n", diff);
+        } else if (!strcmp(cmd, "level")) {
+            mc_board_set_level(atoi(arg));
+            run(40);
+            printf("OK\n");
         } else if (!strcmp(cmd, "expr")) {
             mc_face_set(mc_face_expr_from_name(arg));
             run(40);

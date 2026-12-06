@@ -28,6 +28,7 @@ static const char *TAG = "mc_board";
 #define AUTO_SEND_MS    2500    /* a pause means "I'm done" */
 #define ANIM_MS         30
 #define ANIM_UNITS      3       /* ~100 points a second: looks like writing */
+#define MIC_BAR_W       160
 #define CLEAR_AFTER_MS  1300    /* let the child see the cross before the ink goes */
 #define SUMMARY_MS      3500
 #define TOUCH_READ_MS   10      /* read the touch panel faster while the board is open */
@@ -43,6 +44,7 @@ static const char *TAG = "mc_board";
 #define C_GOOD   0x16a34a
 #define C_BAD    0xdc2626
 #define C_STAR   0xffc83d
+#define C_MIC    0x5ee08a
 
 enum { OP_STROKE = 0, OP_DOT = 1 };
 
@@ -68,6 +70,8 @@ static mc_board_callbacks_t s_cb;
 
 /* objects */
 static lv_obj_t *s_root, *s_title, *s_item, *s_area, *s_note, *s_ask, *s_ask_lbl, *s_sum, *s_btns;
+static lv_obj_t *s_mic, *s_mic_fill; /* microphone level under the problem (hands-free listening) */
+static int s_mic_shown = -2;
 static lv_timer_t *s_anim, *s_idle, *s_clear, *s_close, *s_note_tmr;
 static lv_indev_t *s_touch;
 
@@ -735,6 +739,23 @@ void mc_board_init(const mc_board_callbacks_t *cb)
     lv_obj_set_style_pad_ver(s_item, 6, 0);
     lv_obj_align(s_item, LV_ALIGN_TOP_RIGHT, -110, 32);
 
+    /* mic level: a slim bar under the problem while Mab Cat listens */
+    s_mic = lv_obj_create(s_root);
+    lv_obj_remove_style_all(s_mic);
+    lv_obj_set_size(s_mic, MIC_BAR_W, 8);
+    lv_obj_set_pos(s_mic, 178, 86);
+    lv_obj_set_style_radius(s_mic, 4, 0);
+    lv_obj_set_style_bg_color(s_mic, lv_color_hex(C_BRAND), 0);
+    lv_obj_set_style_bg_opa(s_mic, LV_OPA_COVER, 0);
+    lv_obj_set_style_clip_corner(s_mic, true, 0);
+    lv_obj_remove_flag(s_mic, LV_OBJ_FLAG_CLICKABLE);
+    s_mic_fill = lv_obj_create(s_mic);
+    lv_obj_remove_style_all(s_mic_fill);
+    lv_obj_set_size(s_mic_fill, 0, 8);
+    lv_obj_set_style_bg_color(s_mic_fill, lv_color_hex(C_MIC), 0);
+    lv_obj_set_style_bg_opa(s_mic_fill, LV_OPA_COVER, 0);
+    lv_obj_add_flag(s_mic, LV_OBJ_FLAG_HIDDEN);
+
     lv_obj_t *close = button(s_root, LV_SYMBOL_CLOSE, 76, 76, C_BOX, C_DARK, close_clicked, NULL);
     lv_obj_set_style_radius(close, LV_RADIUS_CIRCLE, 0);
     lv_obj_align(close, LV_ALIGN_TOP_RIGHT, -14, 12);
@@ -840,7 +861,7 @@ void mc_board_show(const cJSON *m)
     ascii_expr(jstr(m, "expression"), buf, sizeof(buf));
     lv_label_set_text(s_title, buf);
     int item = (int)jnum(m, "item", 0), total = (int)jnum(m, "total", 0);
-    if (item > 0 && total > 0) {
+    if (item > 0 && total > 1) { /* one asked problem: no "1 / 1" */
         snprintf(buf, sizeof(buf), "%d / %d", item, total);
         lv_label_set_text(s_item, buf);
         show(s_item, true);
@@ -957,6 +978,26 @@ void mc_board_reset(void)
     }
     LOCK();
     hide_board();
+    UNLOCK();
+}
+
+void mc_board_set_level(int level)
+{
+    if (!s_root) {
+        return;
+    }
+    level = level < 0 ? -1 : level > 100 ? 100 : level;
+    if (level == s_mic_shown || (level >= 0 && s_mic_shown >= 0 && abs(level - s_mic_shown) < 4)) {
+        return; /* no visible change: no redraw */
+    }
+    LOCK();
+    show(s_mic, level >= 0);
+    if (level >= 0) {
+        /* peaks of quiet speech are ~10-30: stretch them so the bar moves when the child talks */
+        int w = level * 3 > 100 ? MIC_BAR_W : MIC_BAR_W * level * 3 / 100;
+        lv_obj_set_width(s_mic_fill, w);
+    }
+    s_mic_shown = level;
     UNLOCK();
 }
 

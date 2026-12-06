@@ -234,8 +234,10 @@ When you ask me for help, paste the monitor log from boot to the problem.
 
 * `volume 0-100` changes at once; `micgain 0-37` after `reboot`.
 * `lang auto` lets the server detect the language; a fixed `lang ml` / `lang hi` / `lang ta` / `lang kn` /
-  `lang en` is more accurate for a child who mostly speaks one language.
-* `autolisten off` if you'd rather the child always taps to speak (good in noisy rooms).
+  `lang te` / `lang en` is more accurate for a child who mostly speaks one language.
+* `autolisten always` (default) listens hands-free; `autolisten question` only after questions;
+  `autolisten off` if you'd rather the child always taps to speak (good in noisy rooms).
+* `bargein on` (experimental) lets the child stop Mab Cat by talking over her; tapping her always works.
 
 ---
 

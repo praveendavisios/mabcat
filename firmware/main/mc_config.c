@@ -17,7 +17,8 @@ static void set_defaults(mc_config_t *c)
     strcpy(c->language, "auto");
     c->volume = 70;
     c->mic_gain_db = 30;
-    c->auto_listen = true;
+    c->listen_mode = MC_LISTEN_ALWAYS;
+    c->barge_in = false;
 }
 
 mc_config_t *mc_config(void)
@@ -66,8 +67,13 @@ esp_err_t mc_config_load(void)
     if (nvs_get_u8(h, "mic_gain", &u8) == ESP_OK) {
         s_cfg.mic_gain_db = u8 > 37 ? 37 : u8;
     }
-    if (nvs_get_u8(h, "autolisten", &u8) == ESP_OK) {
-        s_cfg.auto_listen = u8 != 0;
+    if (nvs_get_u8(h, "listen", &u8) == ESP_OK) {
+        s_cfg.listen_mode = u8 > MC_LISTEN_ALWAYS ? MC_LISTEN_ALWAYS : u8;
+    } else if (nvs_get_u8(h, "autolisten", &u8) == ESP_OK && u8 == 0) {
+        s_cfg.listen_mode = MC_LISTEN_OFF; /* older firmware's "autolisten off" */
+    }
+    if (nvs_get_u8(h, "bargein", &u8) == ESP_OK) {
+        s_cfg.barge_in = u8 != 0;
     }
     nvs_close(h);
     return ESP_OK;
@@ -91,7 +97,8 @@ esp_err_t mc_config_save(void)
     err |= nvs_set_u8(h, "tls", s_cfg.server_tls ? 1 : 0);
     err |= nvs_set_u8(h, "volume", s_cfg.volume);
     err |= nvs_set_u8(h, "mic_gain", s_cfg.mic_gain_db);
-    err |= nvs_set_u8(h, "autolisten", s_cfg.auto_listen ? 1 : 0);
+    err |= nvs_set_u8(h, "listen", s_cfg.listen_mode);
+    err |= nvs_set_u8(h, "bargein", s_cfg.barge_in ? 1 : 0);
     if (err == ESP_OK) {
         err = nvs_commit(h);
     }

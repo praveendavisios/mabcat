@@ -63,7 +63,8 @@ reboot
 | `lang <code>` | Speech language hint: `auto` (default), `en`, `ml`, `hi`, `ta`, `kn`, ... |
 | `volume <0-100>` | Speaker volume (applied at once). |
 | `micgain <0-37>` | Microphone gain in dB (after reboot). |
-| `autolisten on\|off` | Start listening by itself after Mab Cat asks a question. |
+| `autolisten always\|question\|off` | When the microphone opens by itself. `always` (default): hands-free, after every reply and while the board is open; it rests after 2 minutes of silence (tap to wake). `question`: only after Mab Cat asks something. `off`: tap to talk. |
+| `bargein on\|off` | Experimental, off by default: talking over Mab Cat stops her (tapping her always does). |
 | `config` / `status` | Show settings (token masked) / Wi-Fi, server, session and board state. |
 | `mem` | Free memory: internal RAM, DMA and PSRAM (now, lowest since boot, largest block). |
 | `reboot` / `factory-reset yes` | Restart / erase all MabCat settings. |
@@ -89,18 +90,32 @@ never a dashboard password or admin key; if a robot is lost, rotate or delete it
 
 ## Math board
 
-When the child says "let's do maths" or taps **1+2=?**, the face turns into a whiteboard with a small Mab Cat
+The board opens whenever a problem is being solved: the child says or types one ("what is 7 + 5?", "3 x 4"),
+the AI teacher asks a sum, the child says "let's do maths", or taps **1+2=?**. The face turns into a whiteboard with a small Mab Cat
 in the top bar. Mab Cat writes the problem ("3 + 4 =") stroke by stroke; the child writes the answer in the
 box with a finger and presses **Done** (or just stops for 2.5 s). The robot sends the finger strokes (a few
 hundred bytes); the server reads the handwriting and decides; the robot shows ✓ or ✗, counting dots as a
 hint, or the answer in green after two tries, and goes on when Mab Cat has finished speaking. Tap the small
 face to answer by voice instead; ✕ ends the round (stars, then the face again).
 Protocol: aivideo `docs/mabcat/WEBSOCKET_PROTOCOL.md` section 7. The board needs about 30 KB of PSRAM and
-reads the touch panel every 10 ms while it is open (33 ms otherwise). Auto-listen is off on the board: children
-often think aloud while they write.
+reads the touch panel every 10 ms while it is open (33 ms otherwise). Hands-free, the robot keeps listening
+on the board (a slim green bar under the problem shows the microphone level): the server ignores the child
+reading the problem aloud ("4 plus 3...") and takes "it's 7" or "4 plus 3 is 7" as the answer.
 
-Audio is half duplex: the microphone is off while Mab Cat speaks, so it never hears itself. Both codecs share
-one I2S bus, so speaker and microphone both run at 16 kHz (the firmware asks the server for 16 kHz TTS).
+## Listening and barge-in
+
+Hands-free (`autolisten always`, the default) the microphone opens after every reply and stays open; the
+server's voice detector splits what the child says into utterances. It rests after 2 minutes with nobody
+talking; tap Mab Cat to wake it, or tap while it listens to pause it.
+
+Audio is half duplex: the microphone stream is off while Mab Cat speaks, so the server never hears her own
+voice. Tapping her while she speaks always stops her and listens (touch barge-in). Voice barge-in
+(`bargein on`) is experimental: this board gives no echo reference we can rely on (ES7210 with two mics, the
+speaker centimetres away), so while she speaks the robot compares the mic level with the level of what it
+is playing, learns how loud her echo is, and stops her only when the mic is clearly louder for 0.3 s; the
+child's first words are kept and sent. Speak up, close to the robot; turn it off if she stops by herself.
+Both codecs share one I2S bus, so speaker and microphone both run at 16 kHz (the firmware asks the server
+for 16 kHz TTS).
 
 ## Known limits (next milestones, see `../docs/STEP_BY_STEP.md`)
 

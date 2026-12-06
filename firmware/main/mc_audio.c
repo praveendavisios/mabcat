@@ -1,10 +1,12 @@
 #include "mc_audio.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include "esp_codec_dev.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/stream_buffer.h"
@@ -20,6 +22,12 @@ static const char *TAG = "mc_audio";
 #define MIC_QUEUE_LEN    8                                            /* 800 ms of frames */
 /* frames in the queue + one being sent + one being filled */
 #define MIC_SLOTS        (MIC_QUEUE_LEN + 2)
+/* voice barge-in */
+#define BARGE_MIN_RMS    900      /* about -31 dBFS: quieter than this is never the child talking over her */
+#define BARGE_RATIO      2.5f     /* mic must be this many times louder than her learned echo */
+#define BARGE_FRAMES     3        /* for 300 ms */
+#define BARGE_LEARN      5        /* first 500 ms of her speech: only learn the echo */
+#define BARGE_HOLD_US    1500000  /* keep the loud frames this long for the mic stream */
 
 static esp_codec_dev_handle_t s_play;
 static esp_codec_dev_handle_t s_rec;
@@ -45,6 +53,13 @@ static StaticQueue_t s_mic_q_struct;
 static int16_t *s_mic_slots;              /* MIC_SLOTS frames, PSRAM */
 static uint32_t s_mic_slot_next;
 static uint32_t s_mic_dropped;
+
+/* voice barge-in */
+static volatile bool s_barge_on;
+static volatile int s_play_rms;           /* level of what is playing (peak-hold, 0-32767) */
+static int16_t *volatile s_held[BARGE_FRAMES];
+static volatile int s_held_n;
+static volatile int64_t s_held_at_us;
 
 static void emit(mc_audio_event_t ev, uint32_t sid)
 {
@@ -81,6 +96,7 @@ static void play_task(void *arg)
             vTaskDelay(pdMS_TO_TICKS(30)); /* a frame may still be in flight from the network task */
             drain_buffer();
             carry = 0;
+            s_play_rms = 0;
             s_flush_done = gen;
             if (s_playing) {
                 s_playing = false;
@@ -109,22 +125,29 @@ static void play_task(void *arg)
         size_t samples = n / 2;
         carry = n % 2;
         if (samples > 0) {
+            int64_t acc = 0;
             for (size_t i = 0; i < samples; i++) {
                 stereo[2 * i] = mono[i];
                 stereo[2 * i + 1] = mono[i];
+                acc += (int32_t)mono[i] * mono[i];
             }
+            int rms = (int)sqrtf((float)acc / (float)samples);
+            int held = s_play_rms * 7 / 8; /* falls ~1 dB per 20 ms: covers the echo's delay and tail */
+            s_play_rms = rms > held ? rms : held;
             if (carry) {
                 ((uint8_t *)mono)[0] = ((uint8_t *)mono)[n - 1];
             }
             esp_codec_dev_write(s_play, stereo, (int)(samples * 2 * sizeof(int16_t)));
         } else if (s_stream_ended && xStreamBufferBytesAvailable(s_sb) == 0) {
+            s_play_rms = 0;
             s_playing = false;
             if (s_stream == playing_stream) {
                 s_stream = 0;
             }
             emit(MC_AUDIO_EV_PLAYBACK_FINISHED, playing_stream);
+        } else {
+            s_play_rms = s_play_rms * 7 / 8; /* network underrun: the I2S driver outputs silence */
         }
-        /* else: network underrun; the I2S driver outputs silence until more audio arrives */
     }
 }
 
@@ -202,6 +225,9 @@ static void mic_task(void *arg)
     int filled = 0;
     int16_t *frame = s_mic_slots;
     int peak = 0;
+    int64_t acc = 0;
+    float echo_k = 1.0f; /* her echo at the mic / her playback level, learned while she talks alone */
+    int loud = 0, spoken = 0;
     for (;;) {
         if (esp_codec_dev_read(s_rec, stereo, CHUNK_SAMPLES * 2 * sizeof(int16_t)) != ESP_CODEC_DEV_OK) {
             vTaskDelay(pdMS_TO_TICKS(10));
@@ -214,20 +240,50 @@ static void mic_task(void *arg)
             if (a > peak) {
                 peak = a;
             }
+            acc += (int64_t)v * v;
         }
         filled += CHUNK_SAMPLES;
         if (filled < MC_MIC_FRAME_SAMPLES) {
             continue;
         }
         s_mic_level = peak * 100 / 32768;
+        int rms = (int)sqrtf((float)acc / MC_MIC_FRAME_SAMPLES);
         peak = 0;
+        acc = 0;
         filled = 0;
+        bool keep = false;
+        if (s_barge_on && s_playing && !s_mic_on) {
+            int out = s_play_rms;
+            float threshold = fmaxf(BARGE_MIN_RMS, BARGE_RATIO * echo_k * (float)out);
+            if (++spoken > BARGE_LEARN && rms > threshold) {
+                s_held[loud] = frame; /* keep it: the start of the child's words */
+                keep = true;
+                if (++loud >= BARGE_FRAMES) {
+                    s_held_n = loud;
+                    s_held_at_us = esp_timer_get_time();
+                    loud = 0;
+                    spoken = 0;
+                    emit(MC_AUDIO_EV_BARGE_IN, s_stream);
+                }
+            } else {
+                loud = 0;
+                if (out > 300) {
+                    echo_k = fminf(20.0f, fmaxf(0.05f, 0.8f * echo_k + 0.2f * (float)rms / (float)out));
+                }
+            }
+        } else {
+            loud = 0;
+            spoken = 0;
+        }
         if (s_mic_on) {
             if (xQueueSend(s_mic_q, &frame, 0) == pdTRUE) {
-                s_mic_slot_next = (s_mic_slot_next + 1) % MIC_SLOTS;
+                keep = true;
             } else {
                 s_mic_dropped++; /* sender is behind (slow network): drop this frame */
             }
+        }
+        if (keep) { /* the next frame goes into a fresh slot */
+            s_mic_slot_next = (s_mic_slot_next + 1) % MIC_SLOTS;
         }
         frame = s_mic_slots + s_mic_slot_next * MC_MIC_FRAME_SAMPLES;
     }
@@ -251,10 +307,23 @@ void mc_audio_mic_stream(bool on)
         ESP_LOGW(TAG, "%lu microphone frames dropped (network too slow)", (unsigned long)s_mic_dropped);
         s_mic_dropped = 0;
     }
+    if (on && !s_mic_on && s_held_n > 0 && esp_timer_get_time() - s_held_at_us < BARGE_HOLD_US) {
+        /* the child's first words, heard while Mab Cat was still talking (in the order they came) */
+        for (int i = 0; i < s_held_n && i < BARGE_FRAMES; i++) {
+            int16_t *f = s_held[i];
+            xQueueSend(s_mic_q, &f, 0);
+        }
+    }
+    s_held_n = 0;
     s_mic_on = on;
     if (!on) {
         xQueueReset(s_mic_q);
     }
+}
+
+void mc_audio_barge_in(bool on)
+{
+    s_barge_on = on;
 }
 
 int mc_audio_mic_level(void)

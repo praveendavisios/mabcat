@@ -6,6 +6,11 @@
  *    Wi-Fi jitter, then play it (duplicated to both I2S slots).
  *  - Capture: MIC1 and MIC2 are averaged to mono and delivered in 100 ms frames (1600 samples),
  *    the format the server expects (pcm_s16le, 16 kHz, mono).
+ *  - Voice barge-in (optional): the board has no echo-reference channel we can rely on, so while Mab Cat
+ *    speaks the microphone level is compared with the level of what she is playing. The coupling between
+ *    the two (her echo at the mic) is learned while she talks alone; when the mic is clearly louder than
+ *    her echo for 300 ms, MC_AUDIO_EV_BARGE_IN fires. Those loud frames are kept and go out first when
+ *    the microphone stream is switched on, so the start of the child's words is not lost.
  */
 #pragma once
 
@@ -24,6 +29,7 @@ extern "C" {
 typedef enum {
     MC_AUDIO_EV_PLAYBACK_STARTED,
     MC_AUDIO_EV_PLAYBACK_FINISHED,
+    MC_AUDIO_EV_BARGE_IN, /* the child talks over Mab Cat (only when mc_audio_barge_in(true)) */
 } mc_audio_event_t;
 
 /* Called from audio tasks: keep short (post to a queue). */
@@ -49,6 +55,9 @@ bool mc_audio_playing(void);
 void mc_audio_mic_stream(bool on);
 /* Recent microphone peak level, 0-100 (for a level meter). */
 int mc_audio_mic_level(void);
+
+/* Watch for the child talking over Mab Cat while she plays (see above). Off by default. */
+void mc_audio_barge_in(bool on);
 
 #ifdef __cplusplus
 }

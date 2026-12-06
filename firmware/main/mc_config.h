@@ -13,6 +13,12 @@
 extern "C" {
 #endif
 
+typedef enum {
+    MC_LISTEN_OFF = 0,      /* tap Mab Cat to talk */
+    MC_LISTEN_QUESTION = 1, /* listen after Mab Cat asks a question */
+    MC_LISTEN_ALWAYS = 2,   /* hands-free: listen after every reply, also on the board (default) */
+} mc_listen_mode_t;
+
 typedef struct {
     char wifi_ssid[33];
     char wifi_pass[65];
@@ -22,10 +28,11 @@ typedef struct {
     char device_id[48];        /* from the dashboard's Robot devices page, e.g. mabcat-001 */
     char device_token[128];    /* mcd_... shown once when the device is registered */
     char student_id[48];       /* optional: empty = use the student linked to the device */
-    char language[12];         /* "auto" or a code such as en, ml, hi, ta, kn, ml-en */
+    char language[12];         /* "auto" or a code such as en, ml, hi, ta, kn, te, ml-en */
     uint8_t volume;            /* speaker volume 0-100 */
     uint8_t mic_gain_db;       /* ES7210 input gain, 0-37 dB */
-    bool auto_listen;          /* open the microphone after Mab Cat asks a question */
+    uint8_t listen_mode;       /* mc_listen_mode_t: when the microphone opens by itself */
+    bool barge_in;             /* experimental: the child's voice stops Mab Cat (touch always does) */
 } mc_config_t;
 
 /* Load from NVS (missing keys keep their defaults). Call once after nvs_flash_init(). */

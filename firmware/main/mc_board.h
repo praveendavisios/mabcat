@@ -60,6 +60,9 @@ void mc_board_id(char *buf, size_t size);
  * there is nothing to send. */
 char *mc_board_answer_json(void);
 
+/* Microphone level in the top bar, 0-100 (peak); -1 hides it (not listening). */
+void mc_board_set_level(int level);
+
 /* A short line at the bottom of the board (NULL hides it). */
 void mc_board_note(const char *text);
 
