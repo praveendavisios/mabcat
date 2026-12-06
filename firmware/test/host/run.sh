@@ -8,6 +8,8 @@ cc -std=c11 -Wall -Wextra -Werror -I../../main ../../main/mc_proto.c test_mc_pro
 aec=${TMPDIR:-/tmp}/mabcat_test_mc_aec
 cc -std=gnu11 -O2 -Wall -Wextra -Werror -I../../main ../../main/mc_aec.c test_mc_aec.c -lm -o "$aec"
 "$aec"
-server=""
-if [ -n "$1" ]; then server="$1/mabixai/backend/api/protocol.py"; fi
-python3 check_server_compat.py "$out" $server
+if [ -n "$1" ]; then  # quoted: the aivideo folder may have a space in its name ("ai video")
+  python3 check_server_compat.py "$out" "$1/mabixai/backend/api/protocol.py"
+else
+  python3 check_server_compat.py "$out"
+fi

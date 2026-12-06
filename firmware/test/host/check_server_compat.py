@@ -15,6 +15,8 @@ import sys
 
 def load_server(path):
     if path:
+        if not os.path.isfile(path):
+            sys.exit(f"server protocol file not found: {path!r} (pass the aivideo folder, quoted if it has spaces)")
         spec = importlib.util.spec_from_file_location("server_protocol", path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
