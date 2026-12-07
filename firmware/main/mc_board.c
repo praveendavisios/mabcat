@@ -25,7 +25,8 @@ static const char *TAG = "mc_board";
 #define INK_MIN_DIST    3       /* keep a point every 3 px */
 #define INK_WIDTH       12
 #define INK_MARGIN      10      /* a stroke may start this far outside the answer box */
-#define AUTO_SEND_MS    2500    /* a pause means "I'm done" */
+#define AUTO_WARN_MS    2500    /* pen up this long: "Sending your answer..." (a child may be thinking) */
+#define AUTO_SEND_MS    4000    /* pen up this long: send it (Done sends at once) */
 #define ANIM_MS         30
 #define ANIM_UNITS      3       /* ~100 points a second: looks like writing */
 #define MIC_BAR_W       160
@@ -95,6 +96,8 @@ static uint32_t s_ink_start[MAX_INK_STROKES];
 static int s_ink_strokes;
 static uint32_t s_ink_n;
 static bool s_drawing;
+static bool s_idle_warned;            /* the idle timer has shown its warning; next fire sends */
+static void idle_arm(void);
 static uint32_t s_t0;
 
 /* drawing context (LVGL task only) */
@@ -530,6 +533,10 @@ static void area_event(lv_event_t *e)
             return; /* full: Done or Clear */
         }
         lv_timer_pause(s_idle);
+        if (s_idle_warned) { /* still writing: not sending yet */
+            s_idle_warned = false;
+            note_set(NULL, 0);
+        }
         if (!s_ink_n) {
             s_t0 = lv_tick_get();
         }
@@ -548,16 +555,30 @@ static void area_event(lv_event_t *e)
     } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
         if (s_drawing) {
             s_drawing = false;
-            lv_timer_reset(s_idle);
-            lv_timer_resume(s_idle);
+            idle_arm();
         }
     }
 }
 
 /* ------------------------------------------------------------------ timers and buttons (LVGL task) */
 
+static void idle_arm(void)
+{
+    s_idle_warned = false;
+    lv_timer_set_period(s_idle, AUTO_WARN_MS);
+    lv_timer_reset(s_idle);
+    lv_timer_resume(s_idle);
+}
+
 static void idle_fire(lv_timer_t *t)
 {
+    if (!s_idle_warned) { /* first the warning, then (if she still does not write) send */
+        s_idle_warned = true;
+        note_set("Sending your answer... keep writing if you're not done", AUTO_SEND_MS - AUTO_WARN_MS);
+        lv_timer_set_period(t, AUTO_SEND_MS - AUTO_WARN_MS);
+        lv_timer_reset(t);
+        return;
+    }
     lv_timer_pause(t);
     submit();
 }
@@ -822,7 +843,7 @@ void mc_board_init(const mc_board_callbacks_t *cb)
 
     s_anim = lv_timer_create(anim_tick, ANIM_MS, NULL);
     lv_timer_pause(s_anim);
-    s_idle = lv_timer_create(idle_fire, AUTO_SEND_MS, NULL);
+    s_idle = lv_timer_create(idle_fire, AUTO_WARN_MS, NULL);
     lv_timer_pause(s_idle);
     s_clear = lv_timer_create(clear_fire, CLEAR_AFTER_MS, NULL);
     lv_timer_pause(s_clear);
