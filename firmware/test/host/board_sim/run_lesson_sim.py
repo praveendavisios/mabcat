@@ -378,6 +378,49 @@ def main():
               f"Malayalam step {i + 1}: {len(m['picture']['shapes'])} shapes")
     sim.cmd("lclose")
 
+    # 7. a worksheet: questions one after another, each with a moving picture; help on the same screen
+    print("7. Worksheet: questions with pictures, help step by step")
+    ws = {"kind": "worksheet", "title": "Worksheet: Photosynthesis", "lines": ["3 questions about Photosynthesis"],
+          "say": "Great! Let's do a worksheet on Photosynthesis.", "picture": "plant", "highlight": []}
+    sim.send("lesson", lesson_board.show_message("ses_1", Node, [ws], 0, "en"))
+    sim.cmd("run 3500")
+    shot("worksheet_start")
+    redraw_ok("worksheet")
+    qtext = "What does a leaf need from the sun to make food?"
+    qpic = scenes.for_step({"kind": "quiz", "title": qtext, "lines": [], "say": "", "picture": None}, "en")
+    check(len(qpic.get("parts", [])) >= 1 and len(qpic["shapes"]) <= 96, f"the question's picture: {qpic['name']}")
+    sim.send("lquiz", {"text": qtext, "options": [], "picture": qpic})
+    sim.cmd("run 4000")
+    q_img = shot("worksheet_question")
+    redraw_ok("question with a moving picture")
+    ev = tap(at(qpic["parts"][0]))
+    check(not any(e.startswith("lesson_tap") for e in ev), "a tap on a question's picture sends nothing (it only jumps)")
+    sim.cmd("run 1200")
+    sim.send("lqhelp", {"type": "quiz_help", "kind": "hint", "title": "Hint", "highlight": [],
+                        "lines": ["Here's a hint: it starts with \"sunlight\"..."]})
+    sim.cmd("run 2500")
+    shot("worksheet_hint")
+    redraw_ok("help: a hint")
+    explain = steps[1]
+    epic = scenes.for_step(explain, "en")
+    sim.send("lqhelp", {"type": "quiz_help", "kind": "explain", "title": "Let's learn it again",
+                        "lines": explain["lines"], "highlight": explain["highlight"], "picture": epic})
+    sim.cmd("run 4500")
+    e_img = shot("worksheet_explain")
+    redraw_ok("help: the lesson's step again")
+    diff = np.abs(card(e_img) - card(q_img)).sum(axis=2) > 60
+    check(diff.mean() > 0.02 or epic["name"] == qpic["name"], f"the lesson's own picture is drawn again ({diff.mean():.2f} of the card changed)")
+    sim.send("lqhelp", {"type": "quiz_help", "kind": "together", "title": "Let's solve it together",
+                        "lines": ["Sunlight, water and carbon dioxide"], "highlight": ["Sunlight", "water"]})
+    sim.cmd("run 2500")
+    shot("worksheet_together")
+    redraw_ok("help: the answer together")
+    sim.send("lqhelp", {"type": "quiz_help", "kind": "hint", "title": "സൂചന", "lines": ["ഇത് സൂര്യനിൽ നിന്ന് വരുന്നു"],
+                        "highlight": []})
+    sim.cmd("run 1500")
+    redraw_ok("help in Malayalam (said, not written)")
+    sim.cmd("lclose")
+
     print(f"\nscreenshots in {args.out}")
     if failures:
         print(f"{len(failures)} check(s) failed")

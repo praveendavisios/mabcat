@@ -14,6 +14,7 @@
  *   level N        microphone level 0-100 in the top bar (-1 hides it)
  *   lesson FILE    teach_show: a lesson step on the lesson board (main/mc_lesson.c)
  *   lquiz FILE     quiz_question while the lesson board is open
+ *   lqhelp FILE    quiz_help: a hint, the lesson step again, or the answer together
  *   lmark 1|0      answer_evaluation: tick or cross
  *   lclose         teach_close
  *   lstate         the lesson board's state
@@ -226,7 +227,7 @@ int main(void)
         cJSON *j = NULL;
         if (!strcmp(cmd, "show") || !strcmp(cmd, "result") || !strcmp(cmd, "hint") ||
             (!strcmp(cmd, "close") && strcmp(arg, "-")) || !strcmp(cmd, "stroke") || !strcmp(cmd, "lesson") ||
-            !strcmp(cmd, "lquiz") || !strcmp(cmd, "lstroke") || !strcmp(cmd, "ltmark")) {
+            !strcmp(cmd, "lquiz") || !strcmp(cmd, "lqhelp") || !strcmp(cmd, "lstroke") || !strcmp(cmd, "ltmark")) {
             j = load(arg);
             if (!j) {
                 printf("ERR cannot read %s\n", arg);
@@ -317,8 +318,11 @@ int main(void)
                 }
             }
             const cJSON *q = cJSON_GetObjectItemCaseSensitive(j, "text");
-            mc_lesson_quiz(cJSON_IsString(q) ? q->valuestring : "", list, n);
+            mc_lesson_quiz(cJSON_IsString(q) ? q->valuestring : "", list, n, cJSON_GetObjectItemCaseSensitive(j, "picture"));
             printf("OK options=%d auto=%d\n", n, mc_lesson_auto_next());
+        } else if (!strcmp(cmd, "lqhelp")) {
+            mc_lesson_quiz_help(j);
+            printf("OK\n");
         } else if (!strcmp(cmd, "lmark")) {
             mc_lesson_mark(atoi(arg) != 0);
             printf("OK\n");

@@ -7,7 +7,8 @@
  *
  * Messages (aivideo docs/mabcat/WEBSOCKET_PROTOCOL.md, section 8):
  *   in : teach_show -> mc_lesson_show, teach_close -> mc_lesson_close,
- *        quiz_question (while a lesson is open) -> mc_lesson_quiz, answer_evaluation -> mc_lesson_mark
+ *        quiz_question (while a lesson is open) -> mc_lesson_quiz, quiz_help -> mc_lesson_quiz_help,
+ *        answer_evaluation -> mc_lesson_mark
  *   out: teach_next / teach_back / teach_repeat / teach_close with the step on screen (the app sends them)
  *        teach_tap {part} when a part of the picture is tapped, teach_drawing {strokes} for "draw it"
  *   in : teach_mark -> mc_lesson_teach_mark (a tick or cross for "find it" or a drawing)
@@ -55,7 +56,12 @@ bool mc_lesson_ready(void);
 void mc_lesson_show(const cJSON *msg);
 
 /* A lesson question with up to 4 answers to tap (count 0: answer by voice). */
-void mc_lesson_quiz(const char *question, const char *const *options, int count);
+/* picture: the question's moving picture (NULL or no shapes: a big question mark). */
+void mc_lesson_quiz(const char *question, const char *const *options, int count, const cJSON *picture);
+
+/* Help under the question (quiz_help): a hint, the lesson's own step with its picture, or the answer
+ * worked out together. The question and its answers stay. */
+void mc_lesson_quiz_help(const cJSON *m);
 
 /* answer_evaluation: a tick or a cross on the board. */
 void mc_lesson_mark(bool correct);

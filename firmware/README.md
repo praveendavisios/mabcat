@@ -129,6 +129,14 @@ recap:
 * **Draw it** — the drawing shown pale to copy, 5 pens, **Clear** and **Done**. The drawing goes to the
   server, kept with the session for parents and teachers.
 
+**Lesson or worksheet.** When the child says hello, Mab Cat asks "Shall we start a lesson, or do a worksheet?"
+and names today's lesson. "Yes" or "lesson" starts it; "worksheet" (or "practice", "test me", in any launch
+language) puts a purple **Worksheet** card on the board and asks up to 8 questions from the curriculum on the
+last lesson the child learned. Every question has a moving picture (a tap only makes a part jump — no name,
+it could give the answer away). When the child gets one wrong, she teaches it step by step under the
+question: a **hint**, then **Let's learn it again** (the lesson's own step and its picture, then an easier
+question), then **Let's solve it together** (say it with Mab Cat).
+
 The pictures and the ink are kept in PSRAM. Protocol: aivideo `docs/mabcat/WEBSOCKET_PROTOCOL.md` section 8. The robot tells the server it has the lesson
 board (`features: ["board", "teach"]`); older firmware gets the spoken lesson.
 

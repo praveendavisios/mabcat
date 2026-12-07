@@ -733,14 +733,14 @@ static void on_quiz(const cJSON *m)
             }
         }
         if (mc_lesson_active()) {
-            mc_lesson_quiz(q, list, n);
+            mc_lesson_quiz(q, list, n, cJSON_GetObjectItemCaseSensitive(m, "picture"));
         } else {
             mc_ui_show_quiz(q, list, n);
         }
     } else {
         mc_ui_hide_quiz();
         if (mc_lesson_active()) {
-            mc_lesson_quiz(q, NULL, 0);
+            mc_lesson_quiz(q, NULL, 0, cJSON_GetObjectItemCaseSensitive(m, "picture"));
         }
         caption(q);
     }
@@ -869,6 +869,8 @@ static void handle_msg(const cJSON *m)
         }
     } else if (!strcmp(t, "quiz_question")) {
         on_quiz(m);
+    } else if (!strcmp(t, "quiz_help")) {
+        mc_lesson_quiz_help(m); /* a hint, the lesson's step again, or the answer together */
     } else if (!strcmp(t, "answer_evaluation")) {
         mc_ui_hide_quiz();
         const cJSON *c = cJSON_GetObjectItemCaseSensitive(m, "correct");

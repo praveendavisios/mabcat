@@ -632,7 +632,7 @@ static void draw_paper(lv_event_t *e)
             draw_text(ox, oy + PIC_S / 2 - 14, PIC_S, "Draw here!", &lv_font_montserrat_24, 0x8a94b8, 0);
         }
         draw_ink(ox, oy);
-        if (s_poke >= 0 && s_poke < s_nparts && s_part[s_poke].label[0] && !s_find_step &&
+        if (s_poke >= 0 && s_poke < s_nparts && s_part[s_poke].label[0] && !s_find_step && !s_quiz &&
             s_poke_ms < POKE_MS) { /* the tapped part's name */
             const part_t *p = &s_part[s_poke];
             int w = LV_MIN(PIC_S + 2 * PIC_PAD, 24 + 13 * (int)strlen(p->label));
@@ -936,7 +936,8 @@ static void set_kind(const char *kind, const char *text)
              {"done", 0xe2f6ed, 0x0f8a5c, LV_SYMBOL_OK " Well done"},
              {"scene", 0xe9edff, 0x3355e0, LV_SYMBOL_IMAGE " Look"},
              {"find", 0xfde9f3, 0xb0236b, LV_SYMBOL_EYE_OPEN " Find it"},
-             {"draw", 0xfff1d6, 0x9a5b00, LV_SYMBOL_EDIT " Draw it"}};
+             {"draw", 0xfff1d6, 0x9a5b00, LV_SYMBOL_EDIT " Draw it"},
+             {"worksheet", 0xefe6ff, 0x6d2fd6, LV_SYMBOL_EDIT " Worksheet"}};
     size_t i = 1;
     for (size_t j = 0; j < sizeof(K) / sizeof(K[0]); j++) {
         if (kind && !strcmp(kind, K[j].k)) {
@@ -1130,7 +1131,7 @@ static void paper_touch(lv_event_t *e)
 {
     lv_event_code_t code = lv_event_get_code(e);
     lv_indev_t *in = lv_indev_active();
-    if (!in || s_done || s_quiz) {
+    if (!in || s_done) {
         return;
     }
     lv_point_t p;
@@ -1164,7 +1165,7 @@ static void paper_touch(lv_event_t *e)
             s_poke_t0 = lv_tick_get();
             lv_timer_set_period(s_tick, MOTION_MS);
             lv_timer_resume(s_tick);
-            if (s_cb.on_tap) {
+            if (s_cb.on_tap && !s_quiz) { /* on a question it only jumps: no name, nothing sent */
                 s_cb.on_tap(s_cb.ctx, s_part[i].name);
             }
         }
@@ -1577,7 +1578,7 @@ void mc_lesson_show(const cJSON *m)
     UNLOCK();
 }
 
-void mc_lesson_quiz(const char *question, const char *const *options, int count)
+void mc_lesson_quiz(const char *question, const char *const *options, int count, const cJSON *picture)
 {
     if (!s_root || !s_open) {
         return;
@@ -1624,6 +1625,13 @@ void mc_lesson_quiz(const char *question, const char *const *options, int count)
     enable(s_again, false);
     enable(s_next, false);
     lv_label_set_text(s_hint, "Have a go - it's fine to say \"I don't know\"");
+    const cJSON *shapes = cJSON_GetObjectItemCaseSensitive(picture, "shapes");
+    if (cJSON_IsArray(shapes) && cJSON_GetArraySize(shapes) > 0) { /* the question's own moving picture */
+        parse_picture(picture);
+        start_anim();
+        UNLOCK();
+        return;
+    }
     /* a big question mark on the card */
     static const char *QPIC =
         "{\"shapes\":[{\"t\":\"circle\",\"x\":50,\"y\":50,\"r\":40,\"fill\":\"#efe6ff\",\"line\":\"#6d2fd6\",\"lw\":3},"
@@ -1634,6 +1642,49 @@ void mc_lesson_quiz(const char *question, const char *const *options, int count)
     parse_picture(q);
     cJSON_Delete(q);
     start_anim();
+    UNLOCK();
+}
+
+void mc_lesson_quiz_help(const cJSON *m)
+{
+    if (!s_root || !s_open || !s_quiz || !m) {
+        return;
+    }
+    const char *kind = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "kind"));
+    const char *title = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "title"));
+    const cJSON *lines = cJSON_GetObjectItemCaseSensitive(m, "lines");
+    const cJSON *highlight = cJSON_GetObjectItemCaseSensitive(m, "highlight");
+    LOCK();
+    char buf[64];
+    bool latin = title && to_ascii(title, buf, sizeof(buf));
+    set_kind("quiz", latin ? buf : (kind && !strcmp(kind, "hint") ? "Hint" : kind && !strcmp(kind, "together") ? "Together" : "Let's learn"));
+    lv_obj_clean(s_words);
+    int count = 0;
+    uint32_t delay = 300;
+    bool first = true, shown = false;
+    const cJSON *it;
+    cJSON_ArrayForEach(it, lines)
+    {
+        char lb[300];
+        if (cJSON_IsString(it) && to_ascii(it->valuestring, lb, sizeof(lb))) {
+            delay = write_line(it->valuestring, highlight, &lv_font_montserrat_20, delay, !first, &count);
+            first = false;
+            shown = true;
+        }
+    }
+    if (!shown && cJSON_GetArraySize(lines) > 0) {
+        write_line("(Mab Cat is saying it)", NULL, &lv_font_montserrat_20, delay, false, &count);
+    }
+    const cJSON *pic = cJSON_GetObjectItemCaseSensitive(m, "picture");
+    s_mark = 0;
+    lv_label_set_text(s_hint, kind && !strcmp(kind, "together") ? "Say it with Mab Cat!" : "Have another go!");
+    if (cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(pic, "shapes"))) {
+        ink_clear();
+        parse_picture(pic); /* the lesson's own step, drawn again */
+        start_anim();
+    } else {
+        lv_obj_invalidate(s_paper); /* the question's picture stays (and keeps moving) */
+    }
     UNLOCK();
 }
 
