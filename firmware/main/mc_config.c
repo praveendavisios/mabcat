@@ -18,7 +18,7 @@ static void set_defaults(mc_config_t *c)
     c->volume = 70;
     c->mic_gain_db = 30;
     c->listen_mode = MC_LISTEN_ALWAYS;
-    c->barge_in = true; /* the echo canceller makes voice barge-in safe to leave on */
+    c->barge_in = false; /* off until tuned on this board: it mistook her own echo for the child (tap stops her) */
 }
 
 mc_config_t *mc_config(void)
@@ -72,7 +72,7 @@ esp_err_t mc_config_load(void)
     } else if (nvs_get_u8(h, "autolisten", &u8) == ESP_OK && u8 == 0) {
         s_cfg.listen_mode = MC_LISTEN_OFF; /* older firmware's "autolisten off" */
     }
-    if (nvs_get_u8(h, "barge2", &u8) == ESP_OK) { /* "bargein" (off by default before the echo canceller) is ignored */
+    if (nvs_get_u8(h, "barge3", &u8) == ESP_OK) { /* older "bargein"/"barge2" values are ignored: off again */
         s_cfg.barge_in = u8 != 0;
     }
     nvs_close(h);
@@ -98,7 +98,7 @@ esp_err_t mc_config_save(void)
     err |= nvs_set_u8(h, "volume", s_cfg.volume);
     err |= nvs_set_u8(h, "mic_gain", s_cfg.mic_gain_db);
     err |= nvs_set_u8(h, "listen", s_cfg.listen_mode);
-    err |= nvs_set_u8(h, "barge2", s_cfg.barge_in ? 1 : 0);
+    err |= nvs_set_u8(h, "barge3", s_cfg.barge_in ? 1 : 0);
     if (err == ESP_OK) {
         err = nvs_commit(h);
     }

@@ -64,7 +64,7 @@ reboot
 | `volume <0-100>` | Speaker volume (applied at once). |
 | `micgain <0-37>` | Microphone gain in dB (after reboot). |
 | `autolisten always\|question\|off` | When the microphone opens by itself. `always` (default): hands-free, after every reply and while the board is open; after 2 minutes of silence she rests and wakes on "Hey Mab Cat" (or a tap). `question`: only after Mab Cat asks something. `off`: tap to talk. |
-| `bargein on\|off` | On by default: talking over Mab Cat stops her (tapping her always does). An echo canceller removes her own voice first. |
+| `bargein on\|off` | Off by default: talking over Mab Cat stops her (tapping her always does). It was on, but on some robots it mistook her own voice for the child, stopped her mid-sentence and sent her own words to the server. Turn it on only after checking the `barge-in:` log numbers. |
 | `config` / `status` | Show settings (token masked) / Wi-Fi, server, session, board, standby and echo canceller (delay, dB removed, CPU time). |
 | `mem` | Free memory: internal RAM, DMA and PSRAM (now, lowest since boot, largest block). |
 | `reboot` / `factory-reset yes` | Restart / erase all MabCat settings. |

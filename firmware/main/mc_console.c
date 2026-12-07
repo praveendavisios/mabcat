@@ -197,7 +197,7 @@ static int cmd_bargein(int argc, char **argv)
 {
     bool on;
     if (argc != 2 || parse_on_off(argv[1], &on)) {
-        printf("usage: bargein <on|off>   talking over Mab Cat stops her (on by default; tapping always does)\n"
+        printf("usage: bargein <on|off>   talking over Mab Cat stops her (off by default; tapping always does)\n"
                "  An echo canceller removes her own voice from the microphones first, so the child can be\n"
                "  quieter than her. Turn it off if she still stops by herself (and tell us: `status` shows\n"
                "  the echo canceller's numbers).\n");
