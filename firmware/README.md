@@ -149,6 +149,10 @@ the default) works on her echo-cancelled signal (`main/mc_aec.c`):
   child's first words reach the server. The `interrupt` message carries `reason` (`voice`/`touch`) and
   `played_ms`, so the server knows which sentences she did not get to say (and says them if the
   interruption was only a cough).
+* Smooth playback: if the network runs dry in the middle of a reply, she waits until 150 ms are buffered
+  again (one short pause instead of many clicks); the log says `the network ran dry N time(s)` after it.
+  Each barge-in is logged with its levels (`barge-in: mic after echo removal ...`); if she stops by herself
+  while nobody talks, send those lines, or turn `bargein off`.
 * After every reply the console log shows `echo canceller: delay X ms, Y dB removed, Z us per 100 ms`
   (`status` shows the same). Host test with simulated voices: `test/host/run.sh` (results in
   `docs/VOICE_FIRST.md` of aivideo). A speaker driven into distortion leaves echo the filter cannot

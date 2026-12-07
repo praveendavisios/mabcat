@@ -19,6 +19,7 @@ static const char *TAG = "mc_audio";
 
 #define PLAY_BUF_BYTES   (1024 * 1024)                                /* ~32 s of 16 kHz mono in PSRAM */
 #define PREBUFFER_BYTES  (MC_AUDIO_SAMPLE_RATE * 2 * 300 / 1000)     /* 300 ms jitter buffer */
+#define REBUFFER_BYTES   (MC_AUDIO_SAMPLE_RATE * 2 * 150 / 1000)     /* ran dry mid-reply: wait for 150 ms */
 #define CHUNK_SAMPLES    320                                          /* 20 ms */
 #define PUSH_CHUNK_BYTES 1024
 #define MIC_QUEUE_LEN    8                                            /* 800 ms of frames */
@@ -108,7 +109,9 @@ static void play_task(void *arg)
     int16_t *stereo = heap_caps_malloc(CHUNK_SAMPLES * 2 * sizeof(int16_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     assert(mono && stereo);
     uint32_t playing_stream = 0;
-    size_t carry = 0; /* odd byte left over from a short read */
+    size_t carry = 0;     /* odd byte left over from a short read */
+    bool refill = false;  /* the buffer ran dry mid-reply: silence until REBUFFER_BYTES are back */
+    uint32_t refills = 0;
 
     /* The speaker clock never stops: between replies we write silence (paced by the I2S DMA, 20 ms a chunk).
      * The old way (sleep until there is audio) let the DMA run dry, which shifts the echo by a random amount. */
@@ -120,6 +123,7 @@ static void play_task(void *arg)
             write_out(s_silence, stereo, CHUNK_SAMPLES);
             drain_buffer();
             carry = 0;
+            refill = false;
             s_flush_done = gen;
             if (s_playing) {
                 s_playing = false;
@@ -132,6 +136,7 @@ static void play_task(void *arg)
             if (s_stream && (avail >= PREBUFFER_BYTES || (s_stream_ended && avail > 0))) {
                 s_playing = true;
                 s_played = 0;
+                refill = false;
                 playing_stream = s_stream;
                 emit(MC_AUDIO_EV_PLAYBACK_STARTED, playing_stream);
             } else {
@@ -144,6 +149,13 @@ static void play_task(void *arg)
                 write_out(s_silence, stereo, CHUNK_SAMPLES);
                 continue;
             }
+        }
+        if (refill) { /* many tiny gaps sound broken; one short wait does not */
+            if (avail < REBUFFER_BYTES && !s_stream_ended && s_flush_done == s_flush_gen) {
+                write_out(s_silence, stereo, CHUNK_SAMPLES);
+                continue;
+            }
+            refill = false;
         }
         uint8_t *dst = (uint8_t *)mono + carry;
         size_t n = xStreamBufferReceive(s_sb, dst, CHUNK_SAMPLES * 2 - carry, pdMS_TO_TICKS(20)) + carry;
@@ -163,8 +175,14 @@ static void play_task(void *arg)
             }
             emit(MC_AUDIO_EV_PLAYBACK_FINISHED, playing_stream);
             write_out(s_silence, stereo, CHUNK_SAMPLES);
+            if (refills) {
+                ESP_LOGI(TAG, "reply played; the network ran dry %lu time(s)", (unsigned long)refills);
+                refills = 0;
+            }
         } else {
             write_out(s_silence, stereo, CHUNK_SAMPLES); /* network underrun: what the speaker hears */
+            refill = true;
+            refills++;
         }
     }
 }
@@ -359,6 +377,8 @@ static void mic_task(void *arg)
             }
             if (playing) {
                 if (s_barge_on && mc_barge_frame(&s_barge, rms, x_peak, dt_chunks) == MC_BARGE_FIRE) {
+                    ESP_LOGI(TAG, "barge-in: mic after echo removal %d, her echo level %d, room noise %d, %d dB removed",
+                             (int)rms, (int)x_peak, (int)s_barge.floor, (int)mc_aec_erle_db(s_aec));
                     s_send_n = s_barge.span;
                     s_send_at_us = esp_timer_get_time();
                     emit(MC_AUDIO_EV_BARGE_IN, s_stream);
