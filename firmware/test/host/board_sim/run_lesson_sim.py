@@ -401,6 +401,31 @@ def main():
     sim.cmd("run 2500")
     shot("worksheet_hint")
     redraw_ok("help: a hint")
+    from mabixai.backend.conversation import phrases
+    from mabixai.backend.teaching import rough
+    ex = rough.math_example(("add", 7, 5), [("add", 7, 5), ("add", 2, 3)], "en")
+    check(ex and ex["lines"][0] == "2 + 3 = ?", f"the rough sheet's example is the curriculum's smaller sum: {ex and ex['lines']}")
+    sim.send("lqhelp", {"type": "quiz_help", "kind": "example", "title": phrases.text("en", "help_example"),
+                        "lines": ex["lines"], "highlight": [], "your_turn": ex["your_turn"],
+                        "note": phrases.text("en", "rough_your_turn")})
+    sim.cmd("run 600")
+    early = shot("worksheet_rough_start")
+    sim.cmd("run 4500")
+    r_img = shot("worksheet_rough")
+    redraw_ok("help: the rough sheet")
+    cream = lambda img: (np.abs(card(img) - np.array([0xff, 0xfd, 0xf2])).sum(axis=2) < 7).mean()  # noqa: E731
+    inked = lambda img: (card(img).sum(axis=2) < 300).mean()  # noqa: E731
+    check(cream(r_img) > 0.55, f"the rough sheet covers the picture card ({cream(r_img):.2f} cream)")
+    check(inked(r_img) > inked(early) + 0.005, f"its lines are written one by one ({inked(early):.3f} -> {inked(r_img):.3f} ink)")
+    ev = tap((CARD[0] + CARD[2] // 2, CARD[1] + CARD[2] // 2))
+    check(not any(e.startswith("lesson_tap") for e in ev), "a tap on the rough sheet sends nothing")
+    g_lines, _ = rough.worked("add", 7, 5, "en", hide=True)
+    sim.send("lqhelp", {"type": "quiz_help", "kind": "guided", "title": phrases.text("en", "help_guided"),
+                        "lines": g_lines, "highlight": []})
+    sim.cmd("run 3000")
+    g_img = shot("worksheet_guided")
+    redraw_ok("help: finish it together (the rough sheet stays to look at)")
+    check(cream(g_img) > 0.55, "the example stays on the card while the child finishes their own sum")
     explain = steps[1]
     epic = scenes.for_step(explain, "en")
     sim.send("lqhelp", {"type": "quiz_help", "kind": "explain", "title": "Let's learn it again",
@@ -408,6 +433,7 @@ def main():
     sim.cmd("run 4500")
     e_img = shot("worksheet_explain")
     redraw_ok("help: the lesson's step again")
+    check(cream(e_img) < 0.3, "the lesson's picture replaces the rough sheet")
     diff = np.abs(card(e_img) - card(q_img)).sum(axis=2) > 60
     check(diff.mean() > 0.02 or epic["name"] == qpic["name"], f"the lesson's own picture is drawn again ({diff.mean():.2f} of the card changed)")
     sim.send("lqhelp", {"type": "quiz_help", "kind": "together", "title": "Let's solve it together",
@@ -419,6 +445,12 @@ def main():
                         "highlight": []})
     sim.cmd("run 1500")
     redraw_ok("help in Malayalam (said, not written)")
+    sim.send("lqhelp", {"type": "quiz_help", "kind": "example", "title": "പരുക്കൻ ഷീറ്റ്", "highlight": [],
+                        "lines": ["ഇലകൾ സൂര്യപ്രകാശം ഉപയോഗിക്കുന്നു."], "your_turn": "ഇലകൾക്ക് എന്താണ് വേണ്ടത്?"})
+    sim.cmd("run 2500")
+    m_img = shot("worksheet_rough_malayalam")
+    redraw_ok("rough sheet in Malayalam (Mab Cat reads it out)")
+    check(cream(m_img) > 0.55, "a Malayalam example still shows the rough sheet")
     sim.cmd("lclose")
 
     print("8. Fun corner (no curriculum yet): What is this?")

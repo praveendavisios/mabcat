@@ -67,6 +67,14 @@ class Sim:
         return ev
 
 
+def read_ppm(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    parts = data.split(b"\n", 3)  # P6, size, max, pixels
+    w, h = map(int, parts[1].split())
+    return np.frombuffer(parts[3], dtype=np.uint8).reshape(h, w, 3)
+
+
 def child_writes(glyphs, text, box, seed):
     """A child's finger writing `text` in the box: wobbly, slanted, not quite centred."""
     rng = np.random.default_rng(seed)
@@ -135,6 +143,8 @@ def main():
         for m in msgs:
             if m["type"] == "board_result":
                 nxt = sim.send("result", m)
+            elif m["type"] == "board_rough":
+                sim.send("rough", m)
             else:
                 sim.send("hint", m)
         sim.cmd("run 2500")
@@ -223,6 +233,38 @@ def main():
     sim.cmd("tap 748 50")  # X
     check("close" in sim.take_events(), "X asks to close the board")
 
+    print("7b. Stuck on a curriculum sum: a hint, then Mab Cat's rough sheet (a smaller sum from the curriculum)")
+    practice = mp.MathPractice(Student(), "en", total=2, seed=7, problems=[("add", 7, 5), ("add", 2, 3)])
+    p = practice.next_problem()
+    check(p.expression.startswith("7 + 5"), f"the curriculum's sum first: {p.expression}")
+    sim.send("show", p.show())
+    sim.cmd("run 4000")
+    status, nxt = answer("11", seed=6)
+    check(status == "wrong" and nxt == "next=0", "a miss: a hint first, the problem stays")
+    status, nxt = answer("11", seed=8)
+    check(status == "wrong" and nxt == "next=0", "a second miss: the rough sheet, the problem stays")
+    sim.cmd("run 5000")  # the example's lines come one by one
+    path = os.path.join(args.out, "06b_rough.ppm")
+    sim.cmd(f"shot {path}")
+    shots.append(path)
+    img = read_ppm(path)
+    sheet = img[100 + 12 + 8:100 + 368 - 8, 16 + 50:16 + 500].astype(int)  # inside the sheet, right of its margin
+    cream = (np.abs(sheet - np.array([0xff, 0xfd, 0xf2])).sum(axis=2) < 7).mean()
+    ink = (sheet.sum(axis=2) < 300).mean()
+    check(cream > 0.6 and ink > 0.01, f"the rough sheet covers the left of the board, with writing on it "
+                                      f"({cream:.2f} cream, {ink:.3f} ink)")
+    redraw_ok("rough sheet")
+    sim.cmd("tap 443 420")  # My turn
+    sim.cmd("run 300")
+    sim.cmd(f"shot {path[:-4]}_gone.ppm")
+    after = read_ppm(path[:-4] + "_gone.ppm")
+    os.remove(path[:-4] + "_gone.ppm")
+    sheet = after[100 + 12 + 8:100 + 368 - 8, 16 + 50:16 + 500].astype(int)
+    check((np.abs(sheet - np.array([0xff, 0xfd, 0xf2])).sum(axis=2) < 7).mean() < 0.2,
+          "My turn puts the sheet away: the child writes their own answer")
+    redraw_ok("rough sheet put away")
+    check(not sim.take_events(), "My turn sends nothing")
+
     print("8. The end: stars, then the face again")
     sim.send("close", {"type": "board_close", "reason": "stopped", "summary": {"correct": 2, "total": 3, "level": 2}})
     sim.cmd("run 500")
@@ -242,7 +284,8 @@ def main():
             im.save(s[:-4] + ".png")
             os.remove(s)
             imgs.append(im)
-        sheet = Image.new("RGB", (800 * 3 + 40, 480 * 3 + 40), "white")
+        rows = (len(imgs) + 2) // 3
+        sheet = Image.new("RGB", (800 * 3 + 40, 490 * rows + 10), "white")
         for i, im in enumerate(imgs):
             sheet.paste(im, (10 + (i % 3) * 810, 10 + (i // 3) * 490))
         sheet.save(os.path.join(args.out, "board_round.png"))

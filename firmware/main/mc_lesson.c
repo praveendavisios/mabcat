@@ -139,6 +139,15 @@ static int s_npp;
 static uint32_t s_t0;          /* when the step appeared (lv_tick) */
 static int s_shape_gap;        /* ms between the shapes' starts */
 static bool s_pic_drawn;
+
+/* the rough sheet: a small worked example from the curriculum, over the picture card */
+#define ROUGH_LINES 4
+#define C_ROUGH    0xfffdf2
+#define C_ROUGH_LN 0xc9d8f0
+#define C_ROUGH_MG 0xf3b4b4
+#define C_TURN     0xc2410c
+static lv_obj_t *s_rough, *s_rough_title, *s_rough_line[ROUGH_LINES], *s_rough_turn;
+static bool s_rough_on;
 static int s_twinkle;          /* which way the stars around the card twinkle (changes every 400 ms) */
 static int s_stars_on, s_stars_of;
 static uint8_t s_mark;         /* 0 none, 1 tick, 2 cross */
@@ -230,6 +239,12 @@ static bool to_ascii(const char *in, char *out, size_t size)
             rep = "-";
         } else if (c == 0x2026) {
             rep = "...";
+        } else if (c == 0xD7) { /* sums on the rough sheet: 3 × 4, 12 ÷ 3, -> the answer */
+            rep = "x";
+        } else if (c == 0xF7) {
+            rep = "/";
+        } else if (c == 0x2192) {
+            rep = "->";
         } else if ((c >= 0x2000 && c <= 0x206F) || c >= 0x1F000 || (c >= 0x2600 && c <= 0x27BF) || c == 0xFE0F) {
             rep = ""; /* other punctuation, emoji */
         } else if (c >= 0xC0 && c <= 0x24F) {
@@ -731,9 +746,9 @@ static void tick(lv_timer_t *t)
         s_twinkle = -1; /* the stars around the card come out now */
     }
     bool poked = s_poke >= 0 && lv_tick_elaps(s_poke_t0) < POKE_MS + 100;
-    bool moving = s_pic_drawn && ((s_moving && !s_ink_strokes) || poked);
+    bool moving = s_pic_drawn && !s_rough_on && ((s_moving && !s_ink_strokes) || poked);
     int phase = (int)(el / 400) % 2;
-    if (moving || (s_pic_drawn && phase != s_twinkle)) { /* parts moving, or the stars twinkle */
+    if (moving || (s_pic_drawn && !s_rough_on && phase != s_twinkle)) { /* parts moving, or the stars twinkle */
         s_twinkle = phase;
         s_motion_ms = el; /* the next frame */
         s_poke_ms = s_poke >= 0 ? lv_tick_elaps(s_poke_t0) : UINT32_MAX;
@@ -886,6 +901,143 @@ static uint32_t write_line(const char *text, const cJSON *highlight, const lv_fo
         (*count)++;
     }
     return delay + 250;
+}
+
+/* ------------------------------------------------------------------ the rough sheet */
+
+static void rough_hide(void)
+{
+    if (s_rough && s_rough_on) {
+        s_rough_on = false;
+        show(s_rough, false);
+        lv_obj_invalidate(s_paper);
+    }
+}
+
+/* A line for the sheet in the built-in font, cut at a word near `max` characters. False: another script. */
+static bool rough_text(const char *in, char *out, size_t size, size_t max)
+{
+    if (!to_ascii(in, out, size)) {
+        return false;
+    }
+    if (strlen(out) > max) {
+        out[max] = '\0';
+        char *sp = strrchr(out, ' ');
+        if (sp && sp > out + max / 2) {
+            *sp = '\0';
+        }
+        strncat(out, "...", size - strlen(out) - 1);
+    }
+    return out[0] != '\0';
+}
+
+/* Mab Cat works a small example on her rough sheet, line by line, then "Your turn: 7 + 5 = ?". */
+static void rough_show(const char *title, const cJSON *lines, const char *your_turn)
+{
+    if (!s_rough) {
+        return;
+    }
+    char buf[160];
+    lv_label_set_text(s_rough_title, rough_text(title, buf, sizeof(buf), 22) ? buf : "Rough sheet");
+    fade_in(s_rough_title, 100, 250);
+    uint32_t delay = 500;
+    int n = 0;
+    bool other = false;
+    const cJSON *it;
+    cJSON_ArrayForEach(it, lines)
+    {
+        if (n >= ROUGH_LINES || !cJSON_IsString(it)) {
+            continue;
+        }
+        if (!rough_text(it->valuestring, buf, sizeof(buf), 70)) {
+            other = true; /* a book line in Malayalam etc.: Mab Cat reads it out */
+            continue;
+        }
+        lv_obj_t *l = s_rough_line[n++];
+        bool sum = strlen(buf) <= 22;
+        lv_obj_set_style_text_font(l, sum ? &lv_font_montserrat_24 : &lv_font_montserrat_16, 0);
+        lv_label_set_text(l, buf);
+        show(l, true);
+        fade_in(l, delay, 300);
+        delay += sum ? 900 : 1400; /* one step at a time, as she says it */
+    }
+    if (!n && other) {
+        lv_obj_t *l = s_rough_line[n++];
+        lv_obj_set_style_text_font(l, &lv_font_montserrat_16, 0);
+        lv_label_set_text(l, "(Mab Cat is reading it)");
+        show(l, true);
+        fade_in(l, delay, 300);
+        delay += 600;
+    }
+    for (int i = n; i < ROUGH_LINES; i++) {
+        show(s_rough_line[i], false);
+    }
+    char turn[96];
+    if (your_turn && rough_text(your_turn, buf, sizeof(buf), 26)) {
+        snprintf(turn, sizeof(turn), "Your turn: %s", buf);
+    } else {
+        snprintf(turn, sizeof(turn), "Your turn!");
+    }
+    lv_label_set_text(s_rough_turn, turn);
+    fade_in(s_rough_turn, delay + 300, 400);
+    s_rough_on = true;
+    show(s_rough, true);
+    lv_obj_invalidate(s_paper);
+}
+
+static void rough_build(void)
+{
+    s_rough = lv_obj_create(s_paper);
+    lv_obj_remove_style_all(s_rough);
+    lv_obj_set_pos(s_rough, CARD_X, CARD_Y);
+    lv_obj_set_size(s_rough, CARD_S, CARD_S);
+    lv_obj_set_style_bg_color(s_rough, lv_color_hex(C_ROUGH), 0);
+    lv_obj_set_style_bg_opa(s_rough, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(s_rough, 22, 0);
+    lv_obj_set_style_clip_corner(s_rough, true, 0);
+    lv_obj_set_style_border_width(s_rough, 4, 0);
+    lv_obj_set_style_border_color(s_rough, lv_color_hex(C_CARD_LN), 0);
+    lv_obj_set_style_shadow_width(s_rough, 10, 0);
+    lv_obj_set_style_shadow_opa(s_rough, LV_OPA_20, 0);
+    lv_obj_remove_flag(s_rough, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_rough, LV_OBJ_FLAG_CLICKABLE); /* taps stay on the sheet, not the picture under it */
+    for (int y = 52; y < CARD_S - 8; y += 36) {      /* ruled lines (a line of writing each), and a red margin */
+        lv_obj_t *r = lv_obj_create(s_rough);
+        lv_obj_remove_style_all(r);
+        lv_obj_set_pos(r, 4, y);
+        lv_obj_set_size(r, CARD_S - 8, 2);
+        lv_obj_set_style_bg_color(r, lv_color_hex(C_ROUGH_LN), 0);
+        lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
+        lv_obj_remove_flag(r, LV_OBJ_FLAG_CLICKABLE);
+    }
+    lv_obj_t *mg = lv_obj_create(s_rough);
+    lv_obj_remove_style_all(mg);
+    lv_obj_set_pos(mg, 30, 0);
+    lv_obj_set_size(mg, 2, CARD_S);
+    lv_obj_set_style_bg_color(mg, lv_color_hex(C_ROUGH_MG), 0);
+    lv_obj_set_style_bg_opa(mg, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(mg, LV_OBJ_FLAG_CLICKABLE);
+
+    s_rough_title = label(s_rough, &lv_font_montserrat_20, C_TITLE);
+    lv_obj_set_pos(s_rough_title, 40, 16);
+    lv_obj_t *col = lv_obj_create(s_rough);
+    lv_obj_remove_style_all(col);
+    lv_obj_set_pos(col, 40, 59);
+    lv_obj_set_size(col, CARD_S - 52, 140);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 36 - 27, 0); /* a 24 px line is 27 px high: one per ruled line */
+    lv_obj_remove_flag(col, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(col, LV_OBJ_FLAG_CLICKABLE);
+    for (int i = 0; i < ROUGH_LINES; i++) {
+        s_rough_line[i] = label(col, &lv_font_montserrat_24, C_DARK);
+        lv_obj_set_width(s_rough_line[i], CARD_S - 56);
+        lv_label_set_long_mode(s_rough_line[i], LV_LABEL_LONG_WRAP);
+    }
+    s_rough_turn = label(s_rough, &lv_font_montserrat_20, C_TURN);
+    lv_obj_set_width(s_rough_turn, CARD_S - 52);
+    lv_label_set_long_mode(s_rough_turn, LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(s_rough_turn, 40, 52 + 36 * 4 + 8);
+    lv_obj_add_flag(s_rough, LV_OBJ_FLAG_HIDDEN);
 }
 
 static size_t text_len(const cJSON *arr)
@@ -1414,6 +1566,7 @@ void mc_lesson_init(const mc_lesson_callbacks_t *cb)
     lv_obj_set_style_pad_row(s_words, 6, 0);
     lv_obj_remove_flag(s_words, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_remove_flag(s_words, LV_OBJ_FLAG_CLICKABLE);
+    rough_build();
 
     s_opts = lv_obj_create(s_text);
     lv_obj_remove_style_all(s_opts);
@@ -1459,6 +1612,7 @@ void mc_lesson_show(const cJSON *m)
     s_total = (int)jnum(m, "total", 1);
     s_done = kind && !strcmp(kind, "done");
     s_quiz = false;
+    rough_hide();
     s_mark = 0;
     s_find_step = cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(m, "find"));
     const cJSON *draw = cJSON_GetObjectItemCaseSensitive(m, "draw");
@@ -1587,6 +1741,7 @@ void mc_lesson_quiz(const char *question, const char *const *options, int count,
     LOCK();
     s_quiz = true;
     s_done = false;
+    rough_hide();
     s_confetti = false;
     s_mark = 0;
     s_find_step = s_draw_step = false;
@@ -1653,38 +1808,54 @@ void mc_lesson_quiz_help(const cJSON *m)
     }
     const char *kind = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "kind"));
     const char *title = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "title"));
+    const char *your_turn = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "your_turn"));
+    const char *note = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "note"));
     const cJSON *lines = cJSON_GetObjectItemCaseSensitive(m, "lines");
     const cJSON *highlight = cJSON_GetObjectItemCaseSensitive(m, "highlight");
+    kind = kind ? kind : "";
+    bool example = !strcmp(kind, "example"), guided = !strcmp(kind, "guided"), together = !strcmp(kind, "together");
     LOCK();
     char buf[64];
-    bool latin = title && to_ascii(title, buf, sizeof(buf));
-    set_kind("quiz", latin ? buf : (kind && !strcmp(kind, "hint") ? "Hint" : kind && !strcmp(kind, "together") ? "Together" : "Let's learn"));
+    bool latin = title && to_ascii(title, buf, sizeof(buf)) && buf[0];
+    set_kind("quiz", latin ? buf : !strcmp(kind, "hint") ? "Hint" : together ? "Together" : example ? "Rough sheet"
+                                 : guided ? "Finish it" : "Let's learn");
     lv_obj_clean(s_words);
     int count = 0;
     uint32_t delay = 300;
-    bool first = true, shown = false;
-    const cJSON *it;
-    cJSON_ArrayForEach(it, lines)
-    {
-        char lb[300];
-        if (cJSON_IsString(it) && to_ascii(it->valuestring, lb, sizeof(lb))) {
-            delay = write_line(it->valuestring, highlight, &lv_font_montserrat_20, delay, !first, &count);
-            first = false;
-            shown = true;
+    if (example) { /* the worked example goes on the rough sheet; here: your turn now */
+        char nb[200];
+        delay = write_line(note && to_ascii(note, nb, sizeof(nb)) && nb[0] ? note : "Now you try yours. Take your time!",
+                           NULL, &lv_font_montserrat_24, delay, false, &count);
+        rough_show(title, lines, your_turn);
+    } else {
+        bool first = true, shown = false;
+        const cJSON *it;
+        cJSON_ArrayForEach(it, lines)
+        {
+            char lb[300];
+            if (cJSON_IsString(it) && to_ascii(it->valuestring, lb, sizeof(lb))) {
+                /* guided: the child's own working with a gap ("7 + 5 = ?", "Sunlight and ___") */
+                delay = write_line(it->valuestring, highlight, guided ? &lv_font_montserrat_32 : &lv_font_montserrat_20,
+                                   delay, !first, &count);
+                first = false;
+                shown = true;
+            }
         }
-    }
-    if (!shown && cJSON_GetArraySize(lines) > 0) {
-        write_line("(Mab Cat is saying it)", NULL, &lv_font_montserrat_20, delay, false, &count);
+        if (!shown && cJSON_GetArraySize(lines) > 0) {
+            write_line("(Mab Cat is saying it)", NULL, &lv_font_montserrat_20, delay, false, &count);
+        }
     }
     const cJSON *pic = cJSON_GetObjectItemCaseSensitive(m, "picture");
     s_mark = 0;
-    lv_label_set_text(s_hint, kind && !strcmp(kind, "together") ? "Say it with Mab Cat!" : "Have another go!");
+    lv_label_set_text(s_hint, together ? "Say it with Mab Cat!" : guided ? "Finish it with Mab Cat"
+                              : "Take your time - tell Mab Cat what you think");
     if (cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(pic, "shapes"))) {
+        rough_hide();
         ink_clear();
         parse_picture(pic); /* the lesson's own step, drawn again */
         start_anim();
     } else {
-        lv_obj_invalidate(s_paper); /* the question's picture stays (and keeps moving) */
+        lv_obj_invalidate(s_paper); /* the question's picture (or the rough sheet) stays */
     }
     UNLOCK();
 }
@@ -1780,6 +1951,7 @@ void mc_lesson_close(void)
         s_find_step = s_draw_step = false;
         s_mark = 0;
         ink_clear();
+        rough_hide();
         lv_timer_pause(s_tick);
         lv_obj_clean(s_words);
         clear_opts();

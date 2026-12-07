@@ -846,6 +846,8 @@ static void handle_msg(const cJSON *m)
         if (mc_board_result(m)) {
             board_wait_for_voice();
         }
+    } else if (!strcmp(t, "board_rough")) {
+        mc_board_rough(m);
     } else if (!strcmp(t, "board_hint")) {
         mc_board_hint(m);
     } else if (!strcmp(t, "board_close")) {

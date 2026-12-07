@@ -6,8 +6,10 @@ the handwriting reader from aivideo). It plays a short round and checks every st
 
 * the problem is written, ids match, a tap outside the box sends nothing;
 * a finger-written answer is sent after the pause, within the server's limits, and read correctly;
-* ✓ for right, ✗ + counting dots for wrong, the answer in green after two tries;
-* "Did you write 10?" with Yes / No, Clear, ✕, the stars, and the face again;
+* ✓ for right, ✗ + counting dots for wrong, the answer in green only after every help;
+* "Did you write 10?" with Yes / No, Clear, ✕;
+* stuck on a curriculum sum: the dots, then the rough sheet (a smaller sum from the curriculum worked out line by line) and My turn;
+* the stars, and the face again;
 * after each step, what the robot redrew piece by piece equals a full redraw (no missing ink or strokes).
 
 Screenshots of each step and `board_round.png` (all of them) go to `shots/`.
@@ -41,13 +43,14 @@ sends `teach_tap` with its name, a tap on an empty spot sends nothing, a finger 
 it" step takes ✓ / ✗ from the server (`teach_mark`), and the "draw it" step sends `teach_drawing` with the
 pen colours and points in the 100 x 100 box, within the server's limits. A Malayalam scene is checked
 against the robot's shape budget. Then a worksheet: the worksheet card, a question with a moving picture
-(a tap on it sends nothing), and the hint / learn it again / solve it together help screens (`quiz_help`),
-in English and Malayalam. Last, the fun corner: its card and "What is this?" questions built by
+(a tap on it sends nothing), and the help screens (`quiz_help`): hint, the rough sheet over the picture card
+(the example the server's `rough.py` picks from the curriculum, written line by line; a Malayalam one is read
+out), finish it together, learn it again (the lesson's picture replaces the sheet) and solve it together. Last, the fun corner: its card and "What is this?" questions built by
 the server's `fun.py`, each one drawing within the robot's shape budget, with a clue.
 
 Simulator commands used for this, besides `tap`, `run`, `shot` and `check`: `lstroke <file>` (a finger
 stroke over the lesson picture), `ltmark <file>` (a `teach_mark` from the server), `lqhelp <file>` (a
-`quiz_help`) and `ldrawing <file>`
+`quiz_help`), `rough <file>` (a `board_rough`) and `ldrawing <file>`
 (write the drawing the robot would send). Events: `lesson_tap <part>` and `lesson_drawing`.
 
 ```bash

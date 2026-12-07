@@ -4,7 +4,8 @@
  * with a finger in the answer box. The server reads the handwriting and decides what is right.
  *
  * Messages (aivideo docs/mabcat/WEBSOCKET_PROTOCOL.md, section 7):
- *   in : board_show, board_result, board_hint, board_close  -> mc_board_show/result/hint/close
+ *   in : board_show, board_result, board_hint, board_rough, board_close
+ *        -> mc_board_show/result/hint/rough/close
  *   out: board_answer (mc_board_answer_json), board_confirm, board_next, board_close (the app sends them)
  *
  * Board units are screen pixels: the board is 800 x 380, below a 100 px top bar.
@@ -41,6 +42,10 @@ bool mc_board_result(const cJSON *msg);
 
 /* board_hint: counting dots under the problem. */
 void mc_board_hint(const cJSON *msg);
+
+/* board_rough: Mab Cat's rough sheet over the left of the board, a smaller sum from the curriculum
+ * worked out line by line, then "Your turn: 7 + 5 = ?" and a My turn button (it hides the sheet). */
+void mc_board_rough(const cJSON *m);
 
 /* board_close: show the stars for a moment (when there is a summary), then the face again. */
 void mc_board_close(const cJSON *msg);

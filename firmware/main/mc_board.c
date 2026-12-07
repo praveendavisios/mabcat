@@ -72,6 +72,9 @@ static mc_board_callbacks_t s_cb;
 /* objects */
 static lv_obj_t *s_root, *s_title, *s_item, *s_area, *s_note, *s_ask, *s_ask_lbl, *s_sum, *s_btns;
 static lv_obj_t *s_mic, *s_mic_fill; /* microphone level under the problem (hands-free listening) */
+/* the rough sheet: a smaller sum from the curriculum, worked step by step, over the left of the board */
+#define ROUGH_LINES 4
+static lv_obj_t *s_rough, *s_rough_title, *s_rough_line[ROUGH_LINES], *s_rough_turn;
 static int s_mic_shown = -2;
 static lv_timer_t *s_anim, *s_idle, *s_clear, *s_close, *s_note_tmr;
 static lv_indev_t *s_touch;
@@ -599,8 +602,16 @@ static void note_fire(lv_timer_t *t)
     show(s_note, false);
 }
 
+static void rough_hide(void)
+{
+    if (s_rough) {
+        show(s_rough, false);
+    }
+}
+
 static void reset_problem(void)
 {
+    rough_hide();
     s_nsteps = 0;
     s_npts = 0;
     s_progress = s_total = 0;
@@ -709,6 +720,76 @@ static lv_obj_t *button(lv_obj_t *parent, const char *text, int w, int h, uint32
     lv_label_set_text(l, text);
     lv_obj_center(l);
     return b;
+}
+
+static void my_turn_clicked(lv_event_t *e)
+{
+    (void)e;
+    rough_hide(); /* the child writes their own answer now */
+}
+
+static void rough_build(void)
+{
+    s_rough = lv_obj_create(s_area);
+    lv_obj_remove_style_all(s_rough);
+    lv_obj_set_pos(s_rough, 4, 12); /* over the problem and its counting dots, left of the answer box */
+    lv_obj_set_size(s_rough, 532, BOARD_H - 24);
+    lv_obj_set_style_bg_color(s_rough, lv_color_hex(0xfffdf2), 0);
+    lv_obj_set_style_bg_opa(s_rough, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(s_rough, 20, 0);
+    lv_obj_set_style_clip_corner(s_rough, true, 0);
+    lv_obj_set_style_border_width(s_rough, 3, 0);
+    lv_obj_set_style_border_color(s_rough, lv_color_hex(C_BOX_LN), 0);
+    lv_obj_set_style_shadow_width(s_rough, 12, 0);
+    lv_obj_set_style_shadow_opa(s_rough, LV_OPA_20, 0);
+    lv_obj_remove_flag(s_rough, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_rough, LV_OBJ_FLAG_CLICKABLE); /* no ink under the sheet */
+    for (int y = 60; y < BOARD_H - 40; y += 46) { /* ruled lines, and a red margin */
+        lv_obj_t *r = lv_obj_create(s_rough);
+        lv_obj_remove_style_all(r);
+        lv_obj_set_pos(r, 4, y);
+        lv_obj_set_size(r, 522, 2);
+        lv_obj_set_style_bg_color(r, lv_color_hex(0xc9d8f0), 0);
+        lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
+        lv_obj_remove_flag(r, LV_OBJ_FLAG_CLICKABLE);
+    }
+    lv_obj_t *mg = lv_obj_create(s_rough);
+    lv_obj_remove_style_all(mg);
+    lv_obj_set_pos(mg, 40, 0);
+    lv_obj_set_size(mg, 2, BOARD_H);
+    lv_obj_set_style_bg_color(mg, lv_color_hex(0xf3b4b4), 0);
+    lv_obj_set_style_bg_opa(mg, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(mg, LV_OBJ_FLAG_CLICKABLE);
+    s_rough_title = label(s_rough, &lv_font_montserrat_24, C_BRAND);
+    lv_obj_set_pos(s_rough_title, 54, 18);
+    for (int i = 0; i < ROUGH_LINES; i++) {
+        s_rough_line[i] = label(s_rough, &lv_font_montserrat_32, C_DARK);
+        lv_obj_set_pos(s_rough_line[i], 54, 66 + i * 46);
+    }
+    s_rough_turn = label(s_rough, &lv_font_montserrat_32, 0xc2410c);
+    lv_obj_set_pos(s_rough_turn, 54, 66 + ROUGH_LINES * 46 - 2); /* under the 4th line */
+    lv_obj_t *b = button(s_rough, "My turn", 150, 60, C_BRAND, C_TEXT, my_turn_clicked, NULL);
+    lv_obj_set_pos(b, 532 - 150 - 14, BOARD_H - 24 - 60 - 8);
+    lv_obj_add_flag(s_rough, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void line_opa(void *obj, int32_t v)
+{
+    lv_obj_set_style_text_opa(obj, (lv_opa_t)v, 0);
+}
+
+static void fade_in(lv_obj_t *o, uint32_t delay)
+{
+    lv_anim_delete(o, line_opa);
+    lv_obj_set_style_text_opa(o, LV_OPA_TRANSP, 0);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, o);
+    lv_anim_set_exec_cb(&a, line_opa);
+    lv_anim_set_values(&a, 0, 255);
+    lv_anim_set_duration(&a, 350);
+    lv_anim_set_delay(&a, delay);
+    lv_anim_start(&a);
 }
 
 void mc_board_init(const mc_board_callbacks_t *cb)
@@ -841,6 +922,8 @@ void mc_board_init(const mc_board_callbacks_t *cb)
     lv_obj_align(s_sum, LV_ALIGN_TOP_MID, 0, 210);
     lv_obj_add_flag(s_sum, LV_OBJ_FLAG_HIDDEN);
 
+    rough_build();
+
     s_anim = lv_timer_create(anim_tick, ANIM_MS, NULL);
     lv_timer_pause(s_anim);
     s_idle = lv_timer_create(idle_fire, AUTO_WARN_MS, NULL);
@@ -909,6 +992,7 @@ bool mc_board_result(const cJSON *m)
     bool next = false;
     LOCK();
     if (same_id(m)) {
+        rough_hide();
         const char *status = jstr(m, "status");
         status = status ? status : "";
         s_busy = false;
@@ -960,7 +1044,54 @@ void mc_board_hint(const cJSON *m)
     }
     LOCK();
     if (same_id(m)) {
+        rough_hide();
         add_steps(cJSON_GetObjectItemCaseSensitive(m, "steps"));
+    }
+    UNLOCK();
+}
+
+void mc_board_rough(const cJSON *m)
+{
+    if (!s_root || !s_rough) {
+        return;
+    }
+    LOCK();
+    if (same_id(m)) {
+        char buf[48];
+        /* the title is in the child's language: the built-in font shows it only when it is English */
+        const char *title = jstr(m, "title");
+        bool latin = title && *title;
+        for (const char *c = title; latin && *c; c++) {
+            latin = (unsigned char)*c < 0x80;
+        }
+        lv_label_set_text(s_rough_title, latin ? title : "Rough sheet");
+        fade_in(s_rough_title, 100);
+        uint32_t delay = 500;
+        int n = 0;
+        const cJSON *it;
+        cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(m, "lines"))
+        {
+            if (n < ROUGH_LINES && cJSON_IsString(it)) {
+                ascii_expr(it->valuestring, buf, sizeof(buf));
+                lv_label_set_text(s_rough_line[n], buf);
+                show(s_rough_line[n], true);
+                fade_in(s_rough_line[n++], delay);
+                delay += 1000; /* one step at a time, as Mab Cat says it */
+            }
+        }
+        for (int i = n; i < ROUGH_LINES; i++) {
+            show(s_rough_line[i], false);
+        }
+        char turn[64];
+        ascii_expr(jstr(m, "your_turn"), buf, sizeof(buf));
+        if (buf[0]) {
+            snprintf(turn, sizeof(turn), "Your turn: %s", buf);
+        } else {
+            snprintf(turn, sizeof(turn), "Your turn!");
+        }
+        lv_label_set_text(s_rough_turn, turn);
+        fade_in(s_rough_turn, delay + 300);
+        show(s_rough, true);
     }
     UNLOCK();
 }

@@ -133,9 +133,19 @@ recap:
 and names today's lesson. "Yes" or "lesson" starts it; "worksheet" (or "practice", "test me", in any launch
 language) puts a purple **Worksheet** card on the board and asks up to 8 questions from the curriculum on the
 last lesson the child learned. Every question has a moving picture (a tap only makes a part jump — no name,
-it could give the answer away). When the child gets one wrong, she teaches it step by step under the
-question: a **hint**, then **Let's learn it again** (the lesson's own step and its picture, then an easier
-question), then **Let's solve it together** (say it with Mab Cat).
+it could give the answer away). When the child gets one wrong or says "I don't know", she does not tell the
+answer; she helps step by step under the question: a **hint** ("Take your time"), then her **rough sheet** over
+the picture card — a small example from the curriculum (a smaller sum from it, or the book's own worked
+example) written line by line, ending "Your turn: 7 + 5 = ?" — then **Let's learn it again** (the lesson's own
+step and its picture, then an easier question), then **Let's finish it together** (the child's own answer with a
+gap: "7: 8, 9, 10, 11, ?"), and only last **Let's solve it together**. "Hmm, let me think" is not a try: Mab
+Cat says "Take your time, I'm listening", and waits longer for a child to finish talking while a question is
+open (server `MABCAT_VAD_THINK_SECS`).
+
+**Rough sheet on the maths board.** Stuck on a curriculum sum, the child gets the counting dots first, then
+the rough sheet over the left of the board (a smaller sum from the same curriculum, worked out line by line)
+with a **My turn** button that puts it away, then the sum split into a step, and only then the answer in
+green. Sums made up for the fun corner never become examples.
 
 **Fun corner.** A child with no curriculum assigned yet gets games instead of lessons: "Shall we do some
 sums, or play What is this?". Sums open the maths board with sums for the child's age; "What is this?" shows

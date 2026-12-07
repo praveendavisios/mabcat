@@ -4,6 +4,7 @@
  * Driven line by line on stdin (run_board_sim.py does that with the real server code):
  *
  *   show FILE | result FILE | hint FILE | close FILE|-    feed a server message (JSON file)
+ *   rough FILE     board_rough: Mab Cat's rough sheet over the board
  *   stroke FILE    a finger stroke list [[[x, y], ...], ...] in board units, drawn at finger speed
  *   tap X Y        tap the screen (screen pixels)
  *   run MS         let MS milliseconds pass
@@ -225,7 +226,7 @@ int main(void)
         arg[0] = '\0';
         sscanf(line, "%31s %899[^\n]", cmd, arg);
         cJSON *j = NULL;
-        if (!strcmp(cmd, "show") || !strcmp(cmd, "result") || !strcmp(cmd, "hint") ||
+        if (!strcmp(cmd, "show") || !strcmp(cmd, "result") || !strcmp(cmd, "hint") || !strcmp(cmd, "rough") ||
             (!strcmp(cmd, "close") && strcmp(arg, "-")) || !strcmp(cmd, "stroke") || !strcmp(cmd, "lesson") ||
             !strcmp(cmd, "lquiz") || !strcmp(cmd, "lqhelp") || !strcmp(cmd, "lstroke") || !strcmp(cmd, "ltmark")) {
             j = load(arg);
@@ -242,6 +243,9 @@ int main(void)
             printf("OK next=%d\n", mc_board_result(j));
         } else if (!strcmp(cmd, "hint")) {
             mc_board_hint(j);
+            printf("OK\n");
+        } else if (!strcmp(cmd, "rough")) {
+            mc_board_rough(j);
             printf("OK\n");
         } else if (!strcmp(cmd, "close")) {
             mc_board_close(j);
