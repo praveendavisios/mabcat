@@ -142,10 +142,13 @@ gap: "7: 8, 9, 10, 11, ?"), and only last **Let's solve it together**. "Hmm, let
 Cat says "Take your time, I'm listening", and waits longer for a child to finish talking while a question is
 open (server `MABCAT_VAD_THINK_SECS`).
 
-**Rough sheet on the maths board.** Stuck on a curriculum sum, the child gets the counting dots first, then
-the rough sheet over the left of the board (a smaller sum from the same curriculum, worked out line by line)
-with a **My turn** button that puts it away, then the sum split into a step, and only then the answer in
-green. Sums made up for the fun corner never become examples.
+**Rough sheet on the maths board.** Stuck on a sum, the child gets the counting dots first ("I don't know"
+skips them), then the rough sheet over the left of the board (a smaller sum from the same curriculum, worked out
+line by line) with a **My turn** button that puts it away. Still stuck: **Step by step** — their own sum on
+the paper, one small question at a time ("What comes after 7?"); the child says or writes each step in the
+answer box, gets ✓ or "think again", and the paper fills in line by line until they say the whole sum
+themselves. Only after every step is the answer shown in green. Sums made up for the fun corner never become
+examples.
 
 **Fun corner.** A child with no curriculum assigned yet gets games instead of lessons: "Shall we do some
 sums, or play What is this?". Sums open the maths board with sums for the child's age; "What is this?" shows

@@ -44,7 +44,9 @@ bool mc_board_result(const cJSON *msg);
 void mc_board_hint(const cJSON *msg);
 
 /* board_rough: Mab Cat's rough sheet over the left of the board, a smaller sum from the curriculum
- * worked out line by line, then "Your turn: 7 + 5 = ?" and a My turn button (it hides the sheet). */
+ * worked out line by line, then "Your turn: 7 + 5 = ?" and a My turn button (it hides the sheet).
+ * With "walk": the child's own sum worked out together, one small step at a time: the paper is updated
+ * after each step (lines before "new_from" stay as they are), with no My turn button. */
 void mc_board_rough(const cJSON *m);
 
 /* board_close: show the stars for a moment (when there is a summary), then the face again. */

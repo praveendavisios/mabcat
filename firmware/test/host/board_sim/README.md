@@ -9,6 +9,7 @@ the handwriting reader from aivideo). It plays a short round and checks every st
 * ✓ for right, ✗ + counting dots for wrong, the answer in green only after every help;
 * "Did you write 10?" with Yes / No, Clear, ✕;
 * stuck on a curriculum sum: the dots, then the rough sheet (a smaller sum from the curriculum worked out line by line) and My turn;
+* "I don't know": their own sum step by step on the paper (no My turn), a written step read against the step, the next line written in;
 * the stars, and the face again;
 * after each step, what the robot redrew piece by piece equals a full redraw (no missing ink or strokes).
 

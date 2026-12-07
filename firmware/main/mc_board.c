@@ -74,7 +74,7 @@ static lv_obj_t *s_root, *s_title, *s_item, *s_area, *s_note, *s_ask, *s_ask_lbl
 static lv_obj_t *s_mic, *s_mic_fill; /* microphone level under the problem (hands-free listening) */
 /* the rough sheet: a smaller sum from the curriculum, worked step by step, over the left of the board */
 #define ROUGH_LINES 4
-static lv_obj_t *s_rough, *s_rough_title, *s_rough_line[ROUGH_LINES], *s_rough_turn;
+static lv_obj_t *s_rough, *s_rough_title, *s_rough_line[ROUGH_LINES], *s_rough_turn, *s_rough_btn;
 static int s_mic_shown = -2;
 static lv_timer_t *s_anim, *s_idle, *s_clear, *s_close, *s_note_tmr;
 static lv_indev_t *s_touch;
@@ -768,8 +768,8 @@ static void rough_build(void)
     }
     s_rough_turn = label(s_rough, &lv_font_montserrat_32, 0xc2410c);
     lv_obj_set_pos(s_rough_turn, 54, 66 + ROUGH_LINES * 46 - 2); /* under the 4th line */
-    lv_obj_t *b = button(s_rough, "My turn", 150, 60, C_BRAND, C_TEXT, my_turn_clicked, NULL);
-    lv_obj_set_pos(b, 532 - 150 - 14, BOARD_H - 24 - 60 - 8);
+    s_rough_btn = button(s_rough, "My turn", 150, 60, C_BRAND, C_TEXT, my_turn_clicked, NULL);
+    lv_obj_set_pos(s_rough_btn, 532 - 150 - 14, BOARD_H - 24 - 60 - 8);
     lv_obj_add_flag(s_rough, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -992,7 +992,10 @@ bool mc_board_result(const cJSON *m)
     bool next = false;
     LOCK();
     if (same_id(m)) {
-        rough_hide();
+        const char *support = jstr(m, "support");
+        if (!support || strcmp(support, "walk")) { /* working it out together: the paper stays */
+            rough_hide();
+        }
         const char *status = jstr(m, "status");
         status = status ? status : "";
         s_busy = false;
@@ -1064,19 +1067,33 @@ void mc_board_rough(const cJSON *m)
         for (const char *c = title; latin && *c; c++) {
             latin = (unsigned char)*c < 0x80;
         }
-        lv_label_set_text(s_rough_title, latin ? title : "Rough sheet");
-        fade_in(s_rough_title, 100);
-        uint32_t delay = 500;
+        bool walk = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(m, "walk"));
+        bool open = !lv_obj_has_flag(s_rough, LV_OBJ_FLAG_HIDDEN);
+        /* working it out together: lines already on the paper stay; only the new ones are written in */
+        int keep = walk && open ? (int)jnum(m, "new_from", 0) : 0;
+        lv_label_set_text(s_rough_title, latin ? title : walk ? "Step by step" : "Rough sheet");
+        if (!keep) {
+            fade_in(s_rough_title, 100);
+        }
+        uint32_t delay = keep ? 150 : 500;
         int n = 0;
         const cJSON *it;
         cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(m, "lines"))
         {
             if (n < ROUGH_LINES && cJSON_IsString(it)) {
                 ascii_expr(it->valuestring, buf, sizeof(buf));
+                lv_obj_set_style_text_font(s_rough_line[n], strlen(buf) > 24 ? &lv_font_montserrat_24
+                                                                             : &lv_font_montserrat_32, 0);
                 lv_label_set_text(s_rough_line[n], buf);
                 show(s_rough_line[n], true);
-                fade_in(s_rough_line[n++], delay);
-                delay += 1000; /* one step at a time, as Mab Cat says it */
+                if (n >= keep) {
+                    fade_in(s_rough_line[n], delay);
+                    delay += walk ? 500 : 1000; /* one step at a time, as Mab Cat says it */
+                } else {
+                    lv_anim_delete(s_rough_line[n], line_opa);
+                    lv_obj_set_style_text_opa(s_rough_line[n], LV_OPA_COVER, 0);
+                }
+                n++;
             }
         }
         for (int i = n; i < ROUGH_LINES; i++) {
@@ -1090,7 +1107,9 @@ void mc_board_rough(const cJSON *m)
             snprintf(turn, sizeof(turn), "Your turn!");
         }
         lv_label_set_text(s_rough_turn, turn);
+        show(s_rough_turn, buf[0] || !walk); /* the end of working it out: no "your turn" */
         fade_in(s_rough_turn, delay + 300);
+        show(s_rough_btn, !walk); /* together, the child answers each step: no My turn */
         show(s_rough, true);
     }
     UNLOCK();

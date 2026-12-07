@@ -195,15 +195,19 @@ def main():
     redraw_ok("hint")
     shot("05_hint")
 
-    print("5. Wrong again: Mab Cat explains it another way (counting dots / tens), and the child tries again")
+    print("5. Wrong again: their own sum on Mab Cat's paper, one small step at a time (no answer yet)")
     status, nxt = answer(wrong, seed=3)
-    check(status == "wrong" and nxt == "next=0", "after the second miss she explains; the problem stays")
-    redraw_ok("explained")
+    check(status == "wrong" and nxt == "next=0", "after the second miss they work it out together; the problem stays")
+    redraw_ok("working it out together")
     shot("05b_explained")
 
-    print("5b. A third miss: they solve it together and Mab Cat shows the answer in green")
-    status, nxt = answer(wrong, seed=5)
-    check(nxt == "next=1", "after the third miss the robot goes on")
+    print("5b. Stuck on every small step: Mab Cat writes each one; only then the answer in green")
+    for k in range(30):
+        step_want = practice.problem.expected
+        status, nxt = answer(str((step_want + 5) % 10), seed=5 + k)  # always a wrong digit
+        if nxt == "next=1":
+            break
+    check(nxt == "next=1" and practice.problem.solved, "the robot goes on only after every small step")
     redraw_ok("answer shown")
     shot("06_answer_shown")
 
@@ -264,6 +268,32 @@ def main():
           "My turn puts the sheet away: the child writes their own answer")
     redraw_ok("rough sheet put away")
     check(not sim.take_events(), "My turn sends nothing")
+
+    print("7c. Still stuck (\"I don't know\"): their own sum on the paper, one small step at a time")
+    msgs, said, _ = practice.outcome("wrong", "", None, dont_know=True)
+    print(f"       Mab Cat says: {said}")
+    for m in msgs:
+        sim.send("result" if m["type"] == "board_result" else "rough", m)
+    check(msgs[-1]["type"] == "board_rough" and msgs[-1]["walk"], "the paper for working it out together")
+    sim.cmd("run 2500")
+    shot("06c_walk")
+    redraw_ok("working it out together")
+    img = read_ppm(os.path.join(args.out, "06c_walk.ppm"))
+    btn = img[100 + 12 + 284:100 + 12 + 340, 4 + 370:4 + 516].astype(int)
+    check((np.abs(btn - np.array([0x31, 0x40, 0xc9])).sum(axis=2) < 30).mean() < 0.05, "no My turn: the child answers each step")
+    lines_before = img[100 + 66:100 + 66 + 96, 60:520].copy()
+    status, nxt = answer("8", seed=9)  # the child writes the small step's answer in the box
+    check(status == "correct" and nxt == "next=0", "a written small step (8) is read against the step, not the whole sum")
+    sim.cmd("run 1500")
+    path = os.path.join(args.out, "06d_walk_next.ppm")
+    sim.cmd(f"shot {path}")
+    shots.append(path)
+    img = read_ppm(path)
+    check(not lines_before.shape or (np.abs(img[100 + 66:100 + 66 + 46, 60:520].astype(int) - lines_before[:46].astype(int)).sum() == 0),
+          "the sum at the top of the paper stays as it was")
+    check(np.abs(img[100 + 112:100 + 112 + 46, 60:520].astype(int) - lines_before[46:92].astype(int)).sum() > 0,
+          "the next step is written on the paper")
+    redraw_ok("the next small step")
 
     print("8. The end: stars, then the face again")
     sim.send("close", {"type": "board_close", "reason": "stopped", "summary": {"correct": 2, "total": 3, "level": 2}})
