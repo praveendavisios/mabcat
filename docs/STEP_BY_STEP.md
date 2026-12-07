@@ -196,7 +196,7 @@ In the monitor, `status` shows Wi-Fi, server, student, session, voice and board 
 
 ### Step 7b: Math on the board
 
-1. Tap **1+2=?** (top left), or say **"Let's do maths"** (also "गणित", "കണക്ക്").
+1. Say **"Let's do maths"** (also "गणित", "കണക്ക്").
 2. The eyes change into a whiteboard with a small Mab Cat at the top. Mab Cat writes the problem, e.g.
    **3 + 4 =**, stroke by stroke and reads it out.
 3. Write the answer in the white box with a finger, then press **Done** (or just stop for 2–3 seconds).
@@ -214,7 +214,7 @@ Try the same board in the browser first: teaching console → **🧮 Math board*
 First assign a curriculum to the child: Studio → **MabCat Robotic AI → Teaching console** → lesson library →
 **＋ Assign** (an end date is optional). Only assigned curricula are taught.
 
-1. Tap **Learn** (under **1+2=?**), or say **"teach me about leaves"** / **"next lesson"**. From the console you
+1. Say **"teach me about leaves"** / **"next lesson"**. From the console you
    can also press **▶ Teach** in the library with *Teach on: the robot's own screen*.
 2. The small Mab Cat moves to the top bar next to the lesson name and a dot for each step. For every step she
    draws a picture shape by shape, writes the title and a few lines word by word (key words in yellow), and
@@ -245,7 +245,7 @@ The built-in font is Latin only: a lesson in Malayalam, Hindi, Tamil, Kannada or
 | "That's all for today!" | The child's daily minutes are used up (change them in the portal). |
 | Board: nothing happens after writing | Press **Done**. Still nothing after 15 s: the board says "Let's try that again"; check the server log for `board` lines. |
 | Board: "Say the answer out loud" | The server can't load its digit model (`mabixai/backend/board/digits_cnn.npz` missing): `git pull` in aivideo. |
-| Board: the 1+2=? button isn't there | It appears once a session has started (after the greeting). |
+| Board: "let's do maths" does nothing | A session must have started (after the greeting). The face screen has no buttons any more: maths and lessons start by voice. |
 
 When you ask me for help, paste the monitor log from boot to the problem.
 

@@ -95,7 +95,7 @@ from the Waveshare schematic/examples for this exact board.
 
 ### Math board (both repos)
 
-* **What the child sees**: tap **1+2=?** or say "let's do maths". The eyes become a whiteboard with a small
+* **What the child sees**: the child says "let's do maths". The eyes become a whiteboard with a small
   Mab Cat in the top bar. Mab Cat writes "3 + 4 =" stroke by stroke and reads it; the child writes the
   answer in a box with a finger. ✓ / ✗, counting-dot hints, the answer in green after two tries, "Did you
   write 7?" Yes/No when unsure, stars at the end. 5 problems; level 1–4 from the grade, adapts as it goes.
@@ -107,7 +107,7 @@ from the Waveshare schematic/examples for this exact board.
   section 7 (`board_show / board_result / board_hint / board_close` and `board_answer / board_confirm /
   board_next / board_close`). Older firmware without the board keeps going by voice.
 * **Console**: teaching console → **🧮 Math board** (same board over the robot picture; mouse or finger).
-* **Firmware**: `main/mc_board.c` (the board), small face in `mc_face.c`, **1+2=?** button in `mc_ui.c`,
+* **Firmware**: `main/mc_board.c` (the board), small face in `mc_face.c`,
   messages in `mc_app.c`, `mem` command. Touch read every 10 ms while the board is open. Auto-listen is off
   on the board (children think aloud); tap the small face to answer by voice.
 * **Tests**: aivideo 64 pass (15 for the board). Firmware compiles with ESP-IDF 5.5. The robot's board code
@@ -117,7 +117,7 @@ from the Waveshare schematic/examples for this exact board.
 
 ### Lessons from the assigned curriculum (both repos)
 
-* **What the child sees**: tap **Learn** or say "teach me about leaves". Step by step: a picture drawn shape by
+* **What the child sees**: the child says "teach me about leaves" or "next lesson". Step by step: a picture drawn shape by
   shape (38 pictures), words written in with the key words highlighted, Mab Cat reading it, Back / Again /
   Next, questions to tap with ✓ / ✗, then stars, confetti and the next lesson.
 * **Server** (aivideo `mabixai/backend/teaching/`): `lesson_board.py` (lesson plan → steps), `pictures.py`
@@ -126,7 +126,7 @@ from the Waveshare schematic/examples for this exact board.
   Protocol section 8 (`teach_show / teach_close`, `teach_next / teach_back / teach_repeat / teach_close`).
 * **Console**: Studio → **MabCat Robotic AI → Teaching console** (signed in automatically). The lesson library
   lists every assigned curriculum and lesson; teach one or all in order, here or on the robot's screen.
-* **Firmware**: `main/mc_lesson.c` (the board), **Learn** button in `mc_ui.c`, messages in `mc_app.c`.
+* **Firmware**: `main/mc_lesson.c` (the board), messages in `mc_app.c`.
 * **Tests**: aivideo 105 pass. Lesson simulator (`run_lesson_sim.py`) and math board simulator: all checks
   pass. Firmware compiles with ESP-IDF 5.5. **Not tried yet** on the real robot.
 * **Master prompt audit**: aivideo `docs/mabcat/MASTER_PROMPT_AUDIT.md` (what is done, partial or missing for
@@ -297,7 +297,7 @@ Robot commands, typed at the `mabcat>` prompt in the monitor (no `cd`):
 1. Update and restart the server (4A steps 1 and 2).
 2. In the browser: http://localhost:8000/console/ → Connect & start session → **🧮 Math board**, write
    with the mouse in the box.
-3. Flash the robot (4C steps 3 and 2), wait for the greeting, then tap **1+2=?** on the screen.
+3. Flash the robot (4C steps 3 and 2), wait for the greeting, then say "let's do maths".
 4. In the robot monitor after a round, check memory (internal "min free" should stay above ~30000): type `mem`.
 5. Optional: the board on your PC with screenshots (`firmware/test/host/board_sim/README.md`):
 
@@ -314,7 +314,7 @@ cd ~/Projects/robotics/mabcat/firmware && ~/Projects/Videos/ai\ video/.venv/bin/
 1. Studio → **MabCat Robotic AI → Teaching console** → lesson library → **＋ Assign** a curriculum to the child.
 2. Press **▶ Teach** on a lesson, or **▶ Teach all** (Teach on: this console), and watch the steps, pictures and
    questions.
-3. Flash the robot and tap **Learn**, or choose *Teach on: the robot's own screen* in the library.
+3. Flash the robot and say "next lesson", or choose *Teach on: the robot's own screen* in the library.
 4. Optional, on your PC (after the simulator build in E5):
 
 ```bash

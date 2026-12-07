@@ -82,7 +82,7 @@ never a dashboard password or admin key; if a robot is lost, rotate or delete it
 | `main/mc_proto.c` | 12-byte binary audio frame header `"MC" ver kind stream_id seq` (same as server `protocol.py`) |
 | `main/mc_audio.c` | Speaker playback (1 MB PSRAM buffer, 300 ms prebuffer, the speaker clock never stops) and 16 kHz mono mic capture in 100 ms frames, echo-cancelled; barge-in and standby events |
 | `main/mc_aec.c` | Echo canceller (bulk delay by cross-correlation + 256-tap NLMS, double-talk freeze), barge-in detector and standby voice gate; plain C, host-tested |
-| `main/mc_face.c`, `main/mc_ui.c` | The face (full size, and small for the board's top bar), status bar, captions, quiz buttons, "1+2=?" math button, mic level bar, full-screen notices |
+| `main/mc_face.c`, `main/mc_ui.c` | The face (full size, and small for the board's top bar), status bar, captions, quiz buttons, mic level bar, full-screen notices |
 | `main/mc_board.c` | Mab Cat's board: writes the problem stroke by stroke, the child writes the answer with a finger, ✓/✗, hints, Yes/No, stars |
 | `main/mc_lesson.c` | The lesson board: a lesson step by step, a picture drawn shape by shape, words written in with the key words marked, Back / Again / Next, the questions to tap, ✓/✗, stars and confetti |
 | `main/mc_wifi.c`, `main/mc_config.c`, `main/mc_console.c` | Wi-Fi station, NVS settings, USB console commands |
@@ -93,7 +93,7 @@ never a dashboard password or admin key; if a robot is lost, rotate or delete it
 ## Math board
 
 The board opens whenever a problem is being solved: the child says or types one ("what is 7 + 5?", "3 x 4"),
-the AI teacher asks a sum, the child says "let's do maths", or taps **1+2=?**. The face turns into a whiteboard with a small Mab Cat
+the AI teacher asks a sum, or the child says "let's do maths". The face turns into a whiteboard with a small Mab Cat
 in the top bar. Mab Cat writes the problem ("3 + 4 =") stroke by stroke; the child writes the answer in the
 box with a finger and presses **Done** (or just stops for 2.5 s). The robot sends the finger strokes (a few
 hundred bytes); the server reads the handwriting and decides; the robot shows ✓ or ✗, counting dots as a
@@ -106,8 +106,8 @@ reading the problem aloud ("4 plus 3...") and takes "it's 7" or "4 plus 3 is 7" 
 
 ## Lessons on the lesson board
 
-Tap **Learn** (under **1+2=?**) for the next lesson, ask ("teach me about leaves", "next lesson"), or start one
-from the teaching console's lesson library with *Teach on: the robot's own screen*. Only lessons from the
+The face screen has no buttons: Mab Cat is spoken to. Ask for a lesson ("teach me about leaves", "next
+lesson", in any launch language), or start one from the teaching console's lesson library with *Teach on: the robot's own screen*. Only lessons from the
 curricula assigned to the child are taught. The face moves into the top bar, next to the lesson's name and a
 dot for each step. For every step Mab Cat draws a picture shape by shape (sun, plant, leaf, water, abacus, …
 38 of them, sent by the server as circles, ellipses, rectangles, polygons, lines and arcs), writes the title and

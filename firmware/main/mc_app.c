@@ -71,10 +71,8 @@ typedef enum {
     EV_BOARD_SUBMIT,   /* the child finished writing */
     EV_BOARD_CONFIRM,  /* arg: 1 yes, 0 no */
     EV_BOARD_CLOSE,    /* X on the board */
-    EV_MATH,           /* the math button on the face screen */
     EV_BARGE_IN,       /* the child talked over Mab Cat (voice barge-in) */
     EV_LESSON,         /* a button on the lesson board; arg: mc_lesson_action_t */
-    EV_LEARN,          /* the Learn button on the face screen */
     EV_VOICE,          /* standby: someone started talking */
     EV_LESSON_TAP,     /* a part of the lesson picture tapped; ptr: its name (char*) */
     EV_LESSON_DRAWING, /* "draw it": Done tapped */
@@ -428,19 +426,6 @@ static void board_send_simple(const char *type, int yes)
     send_json(o);
 }
 
-static void board_start(void)
-{
-    if (!s_session) {
-        return;
-    }
-    cJSON *o = cJSON_CreateObject();
-    cJSON_AddStringToObject(o, "type", "board_start");
-    cJSON_AddStringToObject(o, "activity", "math");
-    send_json(o);
-    set_state(ST_THINKING);
-    mc_ui_set_expression(MC_EXPR_THINKING);
-}
-
 /* The child finished writing: send the strokes. */
 static void board_submit(void)
 {
@@ -515,7 +500,6 @@ static void reset_session(void)
     s_quiz_options = NULL;
     mc_ui_hide_quiz();
     mc_ui_set_caption(NULL, NULL);
-    mc_ui_set_math_button(false);
     board_forget();
     mc_board_reset();
     teach_forget();
@@ -634,22 +618,6 @@ static void lesson_action(mc_lesson_action_t a)
         mc_lesson_close();
     }
     set_state(ST_THINKING);
-}
-
-static void learn_start(void)
-{
-    if (!s_session || (s_state != ST_READY && s_state != ST_SPEAKING && s_state != ST_LISTENING)) {
-        return;
-    }
-    stop_listening(false);
-    if (s_state == ST_SPEAKING) {
-        mc_audio_play_stop();
-        send_interrupt("touch");
-    }
-    send_type("start_lesson"); /* no lesson named: the next one in the child's curriculum */
-    set_state(ST_THINKING);
-    mc_ui_set_expression(MC_EXPR_THINKING);
-    mc_ui_set_status("Getting your lesson...");
 }
 
 static void blocked(const char *title, const char *body)
@@ -800,7 +768,6 @@ static void handle_msg(const cJSON *m)
         char st[96];
         snprintf(st, sizeof(st), "Hi %s!", s_student_name);
         mc_ui_set_status(st);
-        mc_ui_set_math_button(true);
         const char *lang = jstr(m, "language");
         if (lang) {
             snprintf(s_speech_lang, sizeof(s_speech_lang), "%s", lang);
@@ -1001,7 +968,6 @@ static void handle_msg(const cJSON *m)
         mc_board_reset();
         teach_forget();
         mc_lesson_close();
-        mc_ui_set_math_button(false);
         s_session = false;
         set_state(ST_ENDED);
         mc_ui_set_expression(MC_EXPR_SLEEPING);
@@ -1209,18 +1175,6 @@ static void ui_option_cb(void *ctx, int idx)
     post(EV_OPTION, idx, 0, NULL);
 }
 
-static void ui_math_cb(void *ctx)
-{
-    (void)ctx;
-    post(EV_MATH, 0, 0, NULL);
-}
-
-static void ui_learn_cb(void *ctx)
-{
-    (void)ctx;
-    post(EV_LEARN, 0, 0, NULL);
-}
-
 static void lesson_action_cb(void *ctx, mc_lesson_action_t a)
 {
     (void)ctx;
@@ -1371,16 +1325,6 @@ static void app_task(void *arg)
                     mc_board_reset();
                 }
                 break;
-            case EV_MATH:
-                if (s_state == ST_READY || s_state == ST_SPEAKING || s_state == ST_LISTENING) {
-                    stop_listening(false);
-                    if (s_state == ST_SPEAKING) {
-                        mc_audio_play_stop();
-                        send_interrupt("touch");
-                    }
-                    board_start();
-                }
-                break;
             case EV_LESSON:
                 lesson_action((mc_lesson_action_t)ev.arg);
                 break;
@@ -1390,9 +1334,6 @@ static void app_task(void *arg)
                 break;
             case EV_LESSON_DRAWING:
                 lesson_drawing();
-                break;
-            case EV_LEARN:
-                learn_start();
                 break;
             case EV_PLAY_STARTED:
                 s_tts_stream = ev.u32;
@@ -1461,7 +1402,7 @@ esp_err_t mc_app_start(void)
     s_q = xQueueCreate(32, sizeof(app_ev_t));
 
     const mc_ui_callbacks_t ui_cb = {
-        .on_tap = ui_tap_cb, .on_option = ui_option_cb, .on_math = ui_math_cb, .on_learn = ui_learn_cb};
+        .on_tap = ui_tap_cb, .on_option = ui_option_cb};
     mc_ui_init(&ui_cb);
     const mc_board_callbacks_t board_cb = {
         .on_submit = board_submit_cb,

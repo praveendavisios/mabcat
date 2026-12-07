@@ -32,8 +32,6 @@ static lv_obj_t *s_notice_title;
 static lv_obj_t *s_notice_body;
 static bool s_notice_dismissable;
 static lv_obj_t *s_level;
-static lv_obj_t *s_math;
-static lv_obj_t *s_learn;
 
 #define LOCK()   lvgl_port_lock(-1)
 #define UNLOCK() lvgl_port_unlock()
@@ -117,22 +115,6 @@ static void option_clicked(lv_event_t *e)
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
     if (s_cb.on_option) {
         s_cb.on_option(s_cb.ctx, idx);
-    }
-}
-
-static void math_clicked(lv_event_t *e)
-{
-    (void)e;
-    if (s_cb.on_math) {
-        s_cb.on_math(s_cb.ctx);
-    }
-}
-
-static void learn_clicked(lv_event_t *e)
-{
-    (void)e;
-    if (s_cb.on_learn) {
-        s_cb.on_learn(s_cb.ctx);
     }
 }
 
@@ -240,30 +222,6 @@ void mc_ui_init(const mc_ui_callbacks_t *cb)
     lv_obj_set_style_bg_color(s_level, lv_color_hex(C_PANEL), LV_PART_MAIN);
     lv_obj_set_style_bg_color(s_level, lv_color_hex(C_GOOD), LV_PART_INDICATOR);
     lv_obj_add_flag(s_level, LV_OBJ_FLAG_HIDDEN);
-
-    /* "1+2": start math practice on the board */
-    s_math = lv_button_create(scr);
-    lv_obj_set_size(s_math, 120, 60);
-    lv_obj_align(s_math, LV_ALIGN_TOP_LEFT, 22, 12);
-    lv_obj_set_style_bg_color(s_math, lv_color_hex(C_BRAND), 0);
-    lv_obj_set_style_radius(s_math, 18, 0);
-    lv_obj_add_event_cb(s_math, math_clicked, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *ml = label(s_math, &lv_font_montserrat_24, C_TEXT);
-    lv_label_set_text(ml, "1+2=?");
-    lv_obj_center(ml);
-    lv_obj_add_flag(s_math, LV_OBJ_FLAG_HIDDEN);
-
-    /* "Learn": the next lesson from the child's curriculum, on the lesson board */
-    s_learn = lv_button_create(scr);
-    lv_obj_set_size(s_learn, 120, 60);
-    lv_obj_align(s_learn, LV_ALIGN_TOP_LEFT, 22, 84);
-    lv_obj_set_style_bg_color(s_learn, lv_color_hex(0x0f8a5c), 0);
-    lv_obj_set_style_radius(s_learn, 18, 0);
-    lv_obj_add_event_cb(s_learn, learn_clicked, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *ll = label(s_learn, &lv_font_montserrat_24, C_TEXT);
-    lv_label_set_text(ll, "Learn");
-    lv_obj_center(ll);
-    lv_obj_add_flag(s_learn, LV_OBJ_FLAG_HIDDEN);
 
     /* full-screen notice (created last: it stays above everything, the board included) */
     s_notice = panel(scr, LV_OPA_90);
@@ -388,19 +346,6 @@ void mc_ui_hide_notice(void)
 {
     LOCK();
     lv_obj_add_flag(s_notice, LV_OBJ_FLAG_HIDDEN);
-    UNLOCK();
-}
-
-void mc_ui_set_math_button(bool visible)
-{
-    LOCK();
-    if (visible) {
-        lv_obj_remove_flag(s_math, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(s_learn, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        lv_obj_add_flag(s_math, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(s_learn, LV_OBJ_FLAG_HIDDEN);
-    }
     UNLOCK();
 }
 
