@@ -172,7 +172,7 @@ tag and status line change; the lesson stays where it was.
 
 * Captions and the lesson board use the built-in Latin font. Malayalam, Hindi, Tamil, etc. show "(Mab Cat is
   speaking Malayalam)" until server-rendered caption images (or an Indic font) are added.
-* No camera: the Waveshare 4.3C has no camera connector free (the RGB screen uses those pins).
+* No camera: the Waveshare 4.3C has no camera connector free (the RGB screen uses those pins). The plan is a separate XIAO ESP32S3 Sense camera board (`../docs/PARTS_LIST.md`); its software is not written yet.
 * Illustrations made on the server (`media_ready`) are not shown on the robot; it draws its own pictures.
 * No over-the-air update yet (the partition table already has two 6 MB app slots for it).
 * Setup needs the USB cable (no phone/Bluetooth provisioning yet).
