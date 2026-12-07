@@ -937,7 +937,8 @@ static void set_kind(const char *kind, const char *text)
              {"scene", 0xe9edff, 0x3355e0, LV_SYMBOL_IMAGE " Look"},
              {"find", 0xfde9f3, 0xb0236b, LV_SYMBOL_EYE_OPEN " Find it"},
              {"draw", 0xfff1d6, 0x9a5b00, LV_SYMBOL_EDIT " Draw it"},
-             {"worksheet", 0xefe6ff, 0x6d2fd6, LV_SYMBOL_EDIT " Worksheet"}};
+             {"worksheet", 0xefe6ff, 0x6d2fd6, LV_SYMBOL_EDIT " Worksheet"},
+             {"fun", 0xffeadb, 0xc2410c, LV_SYMBOL_PLAY " Fun corner"}};
     size_t i = 1;
     for (size_t j = 0; j < sizeof(K) / sizeof(K[0]); j++) {
         if (kind && !strcmp(kind, K[j].k)) {

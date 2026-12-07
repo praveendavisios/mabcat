@@ -137,6 +137,12 @@ it could give the answer away). When the child gets one wrong, she teaches it st
 question: a **hint**, then **Let's learn it again** (the lesson's own step and its picture, then an easier
 question), then **Let's solve it together** (say it with Mab Cat).
 
+**Fun corner.** A child with no curriculum assigned yet gets games instead of lessons: "Shall we do some
+sums, or play What is this?". Sums open the maths board with sums for the child's age; "What is this?" shows
+an orange **Fun corner** card, then 5 moving pictures with three names to tap or say (in any launch
+language), a clue when stuck ("it starts with c"), and stars at the end. Once a parent or teacher assigns a
+curriculum, Mab Cat teaches only from it again.
+
 The pictures and the ink are kept in PSRAM. Protocol: aivideo `docs/mabcat/WEBSOCKET_PROTOCOL.md` section 8. The robot tells the server it has the lesson
 board (`features: ["board", "teach"]`); older firmware gets the spoken lesson.
 

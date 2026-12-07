@@ -42,7 +42,8 @@ it" step takes ✓ / ✗ from the server (`teach_mark`), and the "draw it" step 
 pen colours and points in the 100 x 100 box, within the server's limits. A Malayalam scene is checked
 against the robot's shape budget. Then a worksheet: the worksheet card, a question with a moving picture
 (a tap on it sends nothing), and the hint / learn it again / solve it together help screens (`quiz_help`),
-in English and Malayalam.
+in English and Malayalam. Last, the fun corner: its card and "What is this?" questions built by
+the server's `fun.py`, each one drawing within the robot's shape budget, with a clue.
 
 Simulator commands used for this, besides `tap`, `run`, `shot` and `check`: `lstroke <file>` (a finger
 stroke over the lesson picture), `ltmark <file>` (a `teach_mark` from the server), `lqhelp <file>` (a

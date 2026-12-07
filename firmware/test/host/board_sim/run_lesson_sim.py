@@ -421,6 +421,39 @@ def main():
     redraw_ok("help in Malayalam (said, not written)")
     sim.cmd("lclose")
 
+    print("8. Fun corner (no curriculum yet): What is this?")
+    from mabixai.backend.conversation import phrases
+    from mabixai.backend.teaching import fun
+
+    class Fun:
+        id, title = None, phrases.text("en", "fun_title")
+
+    intro = {"kind": "fun", "title": Fun.title, "lines": [phrases.text("en", "fun_line")],
+             "say": phrases.text("en", "fun_go"), "picture": "star", "scene": ["star"], "highlight": []}
+    sim.send("lesson", lesson_board.show_message("ses_1", Fun, [intro], 0, "en"))
+    sim.cmd("run 3000")
+    shot("fun_start")
+    redraw_ok("fun corner card")
+    for i, fq in enumerate(fun.questions(seed=3)[:3]):
+        fq = fun.localize(fq, "en")
+        fpic = fun.picture(fq, "en")
+        check(len(fpic["shapes"]) <= 96 and [x["name"] for x in fpic["parts"]] == [fq["fun"]],
+              f"{fq['fun']}: one drawing, within the robot's shape budget ({len(fpic['shapes'])} shapes)")
+        out = sim.send("lquiz", {"text": fq["question"], "options": fq["options"], "picture": fpic})
+        check("options=3" in out, f"three names to tap: {fq['options']}")
+        sim.cmd("run 3500")
+        if i == 0:
+            shot("fun_question")
+            ev = tap(at(fpic["parts"][0]))
+            check(not any(e.startswith("lesson_tap") for e in ev), "a tap on the picture sends nothing (no name: it is the answer)")
+        redraw_ok(f"What is this? ({fq['fun']})")
+    sim.send("lqhelp", {"type": "quiz_help", "kind": "hint", "title": "A little hint", "highlight": [],
+                        "lines": [fun.hint(fq, "en")]})
+    sim.cmd("run 2000")
+    shot("fun_hint")
+    redraw_ok("fun corner clue")
+    sim.cmd("lclose")
+
     print(f"\nscreenshots in {args.out}")
     if failures:
         print(f"{len(failures)} check(s) failed")
