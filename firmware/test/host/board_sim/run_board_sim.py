@@ -108,14 +108,17 @@ def main():
         shots.append(path)
 
     def redraw_ok(what):
-        diff = int(sim.cmd("check").split("=")[1])
-        check(diff == 0, f"{what}: partial redraws match a full redraw ({diff} pixels differ)")
+        out = sim.cmd("check")
+        diff = int(out.split("diff=")[1].split()[0])
+        check(diff == 0, f"{what}: partial redraws match a full redraw ({diff} pixels differ{' ' + out.split('at=')[1] if 'at=' in out else ''})")
 
     def answer(text, seed):
         """The finger writes, pauses; the robot sends board_answer; the server reads and judges it."""
         sim.take_events()
         sim.send("stroke", child_writes(glyphs, text, practice.problem.show()["answer_box"], seed))
-        sim.cmd("run 2700")  # the pause that means "I'm done"
+        sim.cmd("run 2700")  # a short pause: "Sending your answer... keep writing if you're not done"
+        check("submit" not in sim.take_events(), f"writing {text!r}: a short pause only warns, it does not send")
+        sim.cmd("run 1600")  # the pause that means "I'm done" (4 s)
         check("submit" in sim.take_events(), f"writing {text!r} then pausing sends the answer")
         path = os.path.join(tmp, "answer.json")
         sim.cmd(f"answer {path}")

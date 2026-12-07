@@ -76,6 +76,8 @@ typedef enum {
     EV_LESSON,         /* a button on the lesson board; arg: mc_lesson_action_t */
     EV_LEARN,          /* the Learn button on the face screen */
     EV_VOICE,          /* standby: someone started talking */
+    EV_LESSON_TAP,     /* a part of the lesson picture tapped; ptr: its name (char*) */
+    EV_LESSON_DRAWING, /* "draw it": Done tapped */
 } ev_type_t;
 
 typedef struct {
@@ -580,6 +582,40 @@ static void teach_tick(int64_t now)
     }
 }
 
+/* A part of the picture tapped: Mab Cat names it, or marks a "find it" answer. Her voice stops first. */
+static void lesson_tap(const char *part)
+{
+    if (!s_authed || !s_session || !mc_lesson_active()) {
+        return;
+    }
+    teach_forget(); /* the child is exploring: the step waits */
+    if (s_state == ST_SPEAKING) {
+        mc_audio_play_stop(); /* the server stops her voice too */
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "type", "teach_tap");
+    cJSON_AddNumberToObject(o, "step", mc_lesson_step());
+    cJSON_AddStringToObject(o, "part", part);
+    send_json(o);
+}
+
+static void lesson_drawing(void)
+{
+    if (!s_authed || !s_session || !mc_lesson_draw_step()) {
+        return;
+    }
+    teach_forget();
+    if (s_state == ST_SPEAKING) {
+        mc_audio_play_stop();
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "type", "teach_drawing");
+    cJSON_AddNumberToObject(o, "step", mc_lesson_step());
+    cJSON_AddItemToObject(o, "strokes", mc_lesson_drawing());
+    send_json(o);
+    set_state(ST_THINKING);
+}
+
 static void lesson_action(mc_lesson_action_t a)
 {
     teach_forget();
@@ -775,6 +811,9 @@ static void handle_msg(const cJSON *m)
         mc_board_reset();
         mc_ui_hide_quiz();
         mc_lesson_show(m);
+        teach_arm();
+    } else if (!strcmp(t, "teach_mark")) { /* a "find it" tap or a drawing marked; maybe go on after the praise */
+        mc_lesson_teach_mark(m);
         teach_arm();
     } else if (!strcmp(t, "teach_close")) {
         teach_forget();
@@ -1188,6 +1227,21 @@ static void lesson_action_cb(void *ctx, mc_lesson_action_t a)
     post(EV_LESSON, (int)a, 0, NULL);
 }
 
+static void lesson_tap_cb(void *ctx, const char *part)
+{
+    (void)ctx;
+    char *name = strdup(part ? part : "");
+    if (name) {
+        post(EV_LESSON_TAP, 0, 0, name);
+    }
+}
+
+static void lesson_drawing_cb(void *ctx)
+{
+    (void)ctx;
+    post(EV_LESSON_DRAWING, 0, 0, NULL);
+}
+
 static void board_submit_cb(void *ctx)
 {
     (void)ctx;
@@ -1330,6 +1384,13 @@ static void app_task(void *arg)
             case EV_LESSON:
                 lesson_action((mc_lesson_action_t)ev.arg);
                 break;
+            case EV_LESSON_TAP:
+                lesson_tap(ev.ptr);
+                free(ev.ptr);
+                break;
+            case EV_LESSON_DRAWING:
+                lesson_drawing();
+                break;
             case EV_LEARN:
                 learn_start();
                 break;
@@ -1413,6 +1474,8 @@ esp_err_t mc_app_start(void)
         .on_action = lesson_action_cb,
         .on_option = ui_option_cb, /* quiz answers on the lesson board: like the quiz buttons */
         .on_face_tap = ui_tap_cb,
+        .on_tap = lesson_tap_cb,
+        .on_drawing = lesson_drawing_cb,
     };
     mc_lesson_init(&lesson_cb);
     mc_ui_set_expression(MC_EXPR_SLEEPING);

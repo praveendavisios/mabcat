@@ -9,6 +9,11 @@
  *   in : teach_show -> mc_lesson_show, teach_close -> mc_lesson_close,
  *        quiz_question (while a lesson is open) -> mc_lesson_quiz, answer_evaluation -> mc_lesson_mark
  *   out: teach_next / teach_back / teach_repeat / teach_close with the step on screen (the app sends them)
+ *        teach_tap {part} when a part of the picture is tapped, teach_drawing {strokes} for "draw it"
+ *   in : teach_mark -> mc_lesson_teach_mark (a tick or cross for "find it" or a drawing)
+ *
+ * Pictures are scenes of up to three drawings that keep moving once drawn (bob, sway, pulse). A short tap
+ * on a part names it; a press that moves draws with the finger (cleared on the next step).
  *
  * The built-in fonts are Latin only: text in other scripts is replaced by a short note ("Listen to
  * Mab Cat"), and the picture still shows what the step is about.
@@ -35,6 +40,8 @@ typedef struct {
     void (*on_action)(void *ctx, mc_lesson_action_t action); /* Next / Back / Again / X tapped */
     void (*on_option)(void *ctx, int index);                 /* a quiz answer tapped */
     void (*on_face_tap)(void *ctx);                          /* the small face tapped: talk to Mab Cat */
+    void (*on_tap)(void *ctx, const char *part);             /* a part of the picture tapped (copy the name) */
+    void (*on_drawing)(void *ctx);                           /* "draw it": Done tapped (get mc_lesson_drawing) */
     void *ctx;
 } mc_lesson_callbacks_t;
 
@@ -52,6 +59,16 @@ void mc_lesson_quiz(const char *question, const char *const *options, int count)
 
 /* answer_evaluation: a tick or a cross on the board. */
 void mc_lesson_mark(bool correct);
+
+/* teach_mark: a tick or a cross for a "find it" tap or a drawing; the step may now go on by itself. */
+void mc_lesson_teach_mark(const cJSON *msg);
+
+/* The child's drawing on the step on screen: [{"pts": [x0, y0, ...] in the 100 x 100 box, "color"}].
+ * The caller deletes it. */
+cJSON *mc_lesson_drawing(void);
+
+/* The step on screen is a "draw it" step. */
+bool mc_lesson_draw_step(void);
 
 /* teach_close, the session ended or the connection dropped: back to the face. */
 void mc_lesson_close(void);

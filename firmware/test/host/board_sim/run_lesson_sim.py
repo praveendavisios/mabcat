@@ -12,6 +12,7 @@ Screenshots go to the output folder (PNG when Pillow is installed).
 Run it with the aivideo virtualenv's Python (it needs numpy). Exits non-zero when a check fails.
 """
 import argparse
+import json
 import os
 import sys
 import tempfile
@@ -105,8 +106,9 @@ def main():
         return img
 
     def redraw_ok(what):
-        diff = int(sim.cmd("check").split("=")[1])
-        check(diff == 0, f"{what}: partial redraws match a full redraw ({diff} pixels differ)")
+        out = sim.cmd("check")
+        diff = int(out.split("diff=")[1].split()[0])
+        check(diff == 0, f"{what}: partial redraws match a full redraw ({diff} pixels differ{' ' + out.split('at=')[1] if 'at=' in out else ''})")
 
     def tap(xy):
         sim.take_events()
@@ -236,6 +238,145 @@ def main():
         for i, g in enumerate(gallery):
             sheet[(i // cols) * s:(i // cols + 1) * s, (i % cols) * s:(i % cols + 1) * s] = g
         Image.fromarray(sheet).save(os.path.join(args.out, "lesson_pictures.png"))
+
+    # 6. interactive pictures (aivideo teaching/scenes.py): parts that move, tap to explore, finger drawing,
+    #    "find it" and "draw it" steps
+    from mabixai.backend.teaching import scenes
+    pic_x, pic_y, pic_s = CARD[0] + 20, CARD[1] + 20, 222      # the picture's 100 x 100 box on the screen
+
+    def at(part, dx=0.5, dy=0.5):
+        x, y, w, h = part["box"]
+        return int(pic_x + (x + w * dx) * pic_s / 100), int(pic_y + (y + h * dy) * pic_s / 100)
+
+    def card(img):
+        x, y, s = CARD
+        return img[y:y + s, x:x + s].astype(int)
+
+    st = {"kind": "explain", "title": "Leaves make food", "lines": ["Leaves use sunlight and water to make food."],
+          "say": "Leaves use sunlight and water to make food.", "picture": "leaf", "highlight": []}
+    msg = lesson_board.show_message("ses_1", Node, [st, st], 0, "en")
+    parts = msg["picture"]["parts"]
+    check(len(parts) == 3, f"a scene of three drawings: {[p['name'] for p in parts]}")
+    sim.send("lesson", msg)
+    sim.cmd("run 4500")
+    a = shot("lesson_scene")
+    redraw_ok("scene")
+    sim.cmd("run 350")
+    b = shot("lesson_scene_later")
+    redraw_ok("scene, moving")
+    moved = int((np.abs(card(a) - card(b)).sum(axis=2) > 60).sum())
+    check(moved > 150, f"the parts keep moving once drawn ({moved} px changed)")
+    check(colourful(b, CARD) > 2500, "the scene is drawn")
+
+    ev = tap(at(parts[2]))
+    check(f"lesson_tap {parts[2]['name']}" in ev, f"tapping the {parts[2]['name']} names it ({ev})")
+    sim.cmd("run 200")
+    shot("lesson_scene_tapped")
+    redraw_ok("tapped part jumps and shows its name")
+    sim.cmd("run 2000")
+    redraw_ok("the name goes away")
+    ev = tap((pic_x + pic_s - 6, pic_y + pic_s - 6))  # bottom right: no drawing there
+    check(not any(e.startswith("lesson_tap") for e in ev), f"a tap on empty card sends nothing ({ev})")
+
+    # drawing over the picture with a finger: ink, not a tap; the next step starts clean
+    before = colourful(shot("ink_before"), CARD)
+    sim.take_events()
+    x0, y0 = pic_x + 30, pic_y + 180
+    sim.send("lstroke", [[[x0, y0], [x0 + 80, y0 - 60], [x0 + 160, y0]]])
+    sim.cmd("run 100")
+    ev = sim.take_events()
+    check(not any(e.startswith("lesson_tap") for e in ev), f"a stroke is drawing, not a tap ({ev})")
+    img = shot("lesson_ink")
+    redraw_ok("ink on the picture")
+    dark = int((card(img).sum(axis=2) < 200).sum())
+    check(dark > 400, f"the child's line is on the card ({dark} dark px)")
+    sim.send("lesson", lesson_board.show_message("ses_1", Node, [st, st], 1, "en"))
+    sim.cmd("run 4500")
+    img = shot("ink_next_step")
+    check(int((card(img).sum(axis=2) < 200).sum()) < dark // 3, "the next step starts without the ink")
+
+    # "find it"
+    steps2 = scenes.activities([{"kind": "title", "title": "Plants", "lines": [], "say": "Plants.", "picture": "plant"},
+                                {"kind": "explain", "title": "Leaves", "lines": ["Leaves are green."], "say": "x",
+                                 "picture": "leaf"},
+                                {"kind": "recap", "title": "Remember", "lines": ["Plants need water."], "say": "x",
+                                 "picture": "plant"}], "en", "n1")
+    fi = next(i for i, x in enumerate(steps2) if x["kind"] == "find")
+    msg = lesson_board.show_message("ses_1", Node, steps2, fi, "en")
+    out = sim.send("lesson", msg)
+    check("auto=0" in out, f"find it waits for the child: {out}")
+    sim.cmd("run 4500")
+    shot("lesson_find")
+    redraw_ok("find it")
+    target = steps2[fi]["find"]
+    tp = next(p for p in msg["picture"]["parts"] if p["name"] == target)
+    other = next(p for p in msg["picture"]["parts"] if p["name"] != target)
+    ev = tap(at(other))
+    check(f"lesson_tap {other['name']}" in ev, f"a wrong tap is sent ({ev})")
+    out = sim.send("ltmark", {"type": "teach_mark", "step": fi + 1, "correct": False, "auto_next": False,
+                              "part": other["name"]})
+    check("auto=0" in out, "a cross, and the step still waits")
+    sim.cmd("run 500")
+    shot("lesson_find_cross")
+    ev = tap(at(tp))
+    check(f"lesson_tap {target}" in ev, f"the right one is sent ({ev})")
+    out = sim.send("ltmark", {"type": "teach_mark", "step": fi + 1, "correct": True, "auto_next": True, "part": target})
+    check("auto=1" in out, f"a tick, and the lesson goes on after the praise: {out}")
+    sim.cmd("run 500")
+    shot("lesson_find_tick")
+    redraw_ok("find it: tick")
+    out = sim.send("ltmark", {"type": "teach_mark", "step": 99, "correct": False, "auto_next": False})
+    check("auto=1" in out, "a mark for another step is ignored")
+
+    # "draw it": pens, a faint drawing to trace, Clear, Done
+    di = fi + 1
+    msg = lesson_board.show_message("ses_1", Node, steps2, di, "en")
+    out = sim.send("lesson", msg)
+    check("auto=0" in out, f"draw it waits for the child: {out}")
+    sim.cmd("run 4500")
+    img = shot("lesson_draw")
+    redraw_ok("draw it")
+    reds = np.argwhere((np.abs(img.astype(int) - [222, 36, 36]).sum(axis=2) < 40)[:, 300:])
+    check(len(reds) > 300, "the pens are on the board")
+    ry, rx = (reds.mean(axis=0) + [0, 300]).astype(int)
+    greens = np.argwhere((np.abs(img.astype(int) - [22, 162, 74]).sum(axis=2) < 40)[ry + 35:, 300:])
+    check(len(greens) > 300, "and Done below them")
+    done_xy = tuple((greens.mean(axis=0)[::-1] + [300, ry + 35]).astype(int))
+    faint_px = colourful(img, CARD)
+    check(faint_px < 2500, f"Mab Cat's drawing is faint, to trace ({faint_px} coloured px)")
+    out = sim.cmd(f"ldrawing {os.path.join(tmp, 'drawing.json')}")
+    check("strokes=0" in out and "draw=1" in out, f"nothing drawn yet: {out}")
+    tap((rx, ry))                                   # the red pen
+    sim.send("lstroke", [[[pic_x + 40, pic_y + 40], [pic_x + 180, pic_y + 60], [pic_x + 120, pic_y + 190]]])
+    tap((rx + 64, ry))                              # the orange pen
+    sim.send("lstroke", [[[pic_x + 30, pic_y + 200]] * 3, [[pic_x + 60, pic_y + 100], [pic_x + 200, pic_y + 100]]])
+    img = shot("lesson_draw_ink")
+    redraw_ok("draw it: the child's drawing")
+    out = sim.cmd(f"ldrawing {os.path.join(tmp, 'drawing.json')}")
+    drawing = json.load(open(os.path.join(tmp, "drawing.json")))
+    check(len(drawing) == 3 and "strokes=3" in out, f"three strokes kept: {out}")
+    check([d["color"] for d in drawing] == ["#dc2626", "#f59e0b", "#f59e0b"], f"in the pens' colours: {[d['color'] for d in drawing]}")
+    check(all(0 <= v <= 100 for d in drawing for v in d["pts"]) and len(drawing[1]["pts"]) == 2,
+          "points are in the picture's 100 x 100 box; a dot is one point")
+    check(abs(drawing[0]["pts"][0] - 18) <= 1 and abs(drawing[0]["pts"][1] - 18) <= 1,
+          f"the first point is where the finger was ({drawing[0]['pts'][:2]})")
+    ev = tap(done_xy)
+    check("lesson_drawing" in ev, f"Done sends the drawing ({ev})")
+    # the server takes it (teacher.py cleans it the same way for any client)
+    pts = sum(len(d["pts"]) // 2 for d in drawing)
+    check(pts < 1500 and len(json.dumps({"type": "teach_drawing", "strokes": drawing})) < 40000,
+          f"the drawing is small enough to send ({pts} points)")
+    sim.send("ltmark", {"type": "teach_mark", "step": di + 1, "correct": True, "auto_next": True})
+    sim.cmd("run 500")
+    shot("lesson_draw_done")
+    redraw_ok("draw it: tick")
+
+    # the scenes of a whole lesson in Malayalam fit what the robot draws
+    for i in range(len(ml)):
+        m = lesson_board.show_message("ses_1", Node, scenes.activities(ml, "ml", "n1"), i, "ml")
+        check(len(m["picture"]["shapes"]) <= 96 and len(m["picture"].get("parts", [])) <= 3,
+              f"Malayalam step {i + 1}: {len(m['picture']['shapes'])} shapes")
+    sim.cmd("lclose")
 
     print(f"\nscreenshots in {args.out}")
     if failures:

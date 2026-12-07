@@ -117,7 +117,19 @@ finished speaking the board goes on by itself (it waits while the child is talki
 lesson's questions come on the board as answers to tap (or say), with a ✓ or ✗ stamp, then stars, confetti
 and the next lesson. The built-in font is Latin only: for a lesson in Malayalam, Hindi, Tamil, Kannada or
 Telugu the board shows the picture and "Mab Cat is saying this in Malayalam", and she says it.
-Protocol: aivideo `docs/mabcat/WEBSOCKET_PROTOCOL.md` section 8. The robot tells the server it has the lesson
+
+Every step has a picture, even when the curriculum has none: the step's own drawing and up to two more that
+its words name, with arrows when one makes or turns into the other (leaf → plant, sun). When it is drawn,
+the parts move on their own (bob, sway, pulse). Tapping a part makes it jump and shows its name, and Mab
+Cat says what it is. A finger moved over the picture draws on it in ink. Two steps are added before the
+recap:
+
+* **Find it** ("Tap the plant") — three drawings; she says right or wrong (✓ / ✗), and after two misses she
+  shows the right one and goes on.
+* **Draw it** — the drawing shown pale to copy, 5 pens, **Clear** and **Done**. The drawing goes to the
+  server, kept with the session for parents and teachers.
+
+The pictures and the ink are kept in PSRAM. Protocol: aivideo `docs/mabcat/WEBSOCKET_PROTOCOL.md` section 8. The robot tells the server it has the lesson
 board (`features: ["board", "teach"]`); older firmware gets the spoken lesson.
 
 ## Listening, barge-in and standby

@@ -36,6 +36,16 @@ with stars and the next lesson, and a Malayalam step. A scripted finger taps Nex
 and ✕. It checks that the pictures are drawn shape by shape, that the buttons send the right actions, and that
 partial redraws always match a full redraw.
 
+It also plays the interactive parts: the scenes' parts move (and stand still under ink), a tap on a part
+sends `teach_tap` with its name, a tap on an empty spot sends nothing, a finger stroke leaves ink, the "find
+it" step takes ✓ / ✗ from the server (`teach_mark`), and the "draw it" step sends `teach_drawing` with the
+pen colours and points in the 100 x 100 box, within the server's limits. A Malayalam scene is checked
+against the robot's shape budget.
+
+Simulator commands used for this, besides `tap`, `run`, `shot` and `check`: `lstroke <file>` (a finger
+stroke over the lesson picture), `ltmark <file>` (a `teach_mark` from the server) and `ldrawing <file>`
+(write the drawing the robot would send). Events: `lesson_tap <part>` and `lesson_drawing`.
+
 ```bash
 cd ~/Projects/robotics/mabcat/firmware && ~/Projects/Videos/ai\ video/.venv/bin/python test/host/board_sim/run_lesson_sim.py ~/Projects/Videos/ai\ video
 ```

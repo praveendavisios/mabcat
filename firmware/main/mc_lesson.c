@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "lvgl.h"
 #include "lvgl_port.h" /* Waveshare: lvgl_port_lock / unlock (recursive) */
@@ -34,8 +35,15 @@ static const char *TAG = "mc_lesson";
 #define MARK_X    (PAPER_W - 64)
 #define MARK_Y    52
 
-#define MAX_SHAPES 48
-#define MAX_PTS    480
+#define MAX_SHAPES 96          /* a scene of up to three drawings (the server keeps it to 64) */
+#define MAX_PTS    720
+#define MAX_PARTS  3
+#define INK_PTS    1500         /* the child's finger drawing */
+#define INK_STROKES 60
+#define INK_W      6
+#define MOTION_MS  70           /* the parts keep moving gently once drawn (about 14 frames a second) */
+#define POKE_MS    1600         /* a tapped part jumps, and shows its name this long */
+#define TAP_SLOP   10           /* a press that moves more than this is drawing, not a tap */
 #define MAX_WORDS  90
 #define MAX_DOTS   14
 #define WORD_MS    110          /* one word written every 110 ms */
@@ -75,7 +83,17 @@ typedef struct {
     int16_t x, y;        /* px in the picture box */
     int16_t a, b, c;     /* circle r | ellipse rx ry | rect w h radius | arc r a0 a1 */
     uint16_t first, n;   /* poly / line points in s_pp */
+    int8_t g;            /* the part it belongs to (-1: none, e.g. an arrow) */
 } shape_t;
+
+enum { ANIM_NONE, ANIM_BOB, ANIM_SWAY, ANIM_PULSE };
+
+typedef struct {
+    char name[16];
+    char label[24];      /* empty when the built-in font cannot show it */
+    int16_t x, y, w, h;  /* px in the picture box */
+    uint8_t anim;
+} part_t;
 
 typedef struct {
     int16_t x, y;
@@ -93,9 +111,30 @@ static int s_mic_shown = -2;
 /* the step on screen */
 static bool s_open, s_auto, s_done, s_quiz;
 static int s_step, s_total, s_read_ms;
-static shape_t s_sh[MAX_SHAPES];
+static shape_t *s_sh;          /* MAX_SHAPES, in PSRAM */
 static int s_nsh;
-static pt_t s_pp[MAX_PTS];
+static pt_t *s_pp;              /* MAX_PTS, in PSRAM */
+static part_t s_part[MAX_PARTS];
+static int s_nparts;
+static bool s_moving;           /* some part has a motion */
+static int s_poke = -1;         /* the part tapped last, jumping */
+static uint32_t s_poke_t0;
+/* The motion's clock moves only when tick() asks for a new frame, so every redraw until the next frame
+ * (a stroke of ink, a full redraw) draws the parts in the same place. */
+static uint32_t s_motion_ms, s_poke_ms = UINT32_MAX;
+static bool s_find_step, s_draw_step;
+static pt_t *s_ink;             /* INK_PTS, in PSRAM: the child's strokes, px in the picture box */
+static int s_ink_n, s_ink_strokes;
+static uint16_t s_ink_start[INK_STROKES + 1];
+static uint32_t s_ink_col[INK_STROKES];
+static uint32_t s_pen = 0x1d2b53;
+static lv_point_t s_press;
+static bool s_pressing, s_inking;
+static struct {
+    bool on;
+    float k, cx, cy;
+    int dx, dy;
+} s_tf;                         /* the motion of the part being drawn */
 static int s_npp;
 static uint32_t s_t0;          /* when the step appeared (lv_tick) */
 static int s_shape_gap;        /* ms between the shapes' starts */
@@ -328,11 +367,39 @@ static void polygon(const pt_t *p, int n, int cx, int cy, bool fill_on, uint32_t
     }
 }
 
-/* One shape of the picture, `f` (0..1) of the way drawn. ox, oy: the picture box in the paper. */
+static int tfx(int x)
+{
+    return s_tf.on ? (int)lroundf(s_tf.cx + (x - s_tf.cx) * s_tf.k) + s_tf.dx : x;
+}
+
+static int tfy(int y)
+{
+    return s_tf.on ? (int)lroundf(s_tf.cy + (y - s_tf.cy) * s_tf.k) + s_tf.dy : y;
+}
+
+/* One shape of the picture, `f` (0..1) of the way drawn. ox, oy: the picture box in the paper.
+ * s_tf moves it with its part (bob, sway, pulse, or the jump of a tapped part). */
 static void draw_shape(const shape_t *s, float f, int ox, int oy)
 {
     if (f <= 0) {
         return;
+    }
+    shape_t moved;
+    if (s_tf.on) {
+        moved = *s;
+        moved.x = (int16_t)tfx(s->x);
+        moved.y = (int16_t)tfy(s->y);
+        if (s->t == SH_RECT) {
+            moved.a = (int16_t)(tfx(s->x + s->a) - moved.x);
+            moved.b = (int16_t)(tfy(s->y + s->b) - moved.y);
+            moved.c = (int16_t)(s->c * s_tf.k);
+        } else if (s->t != SH_POLY && s->t != SH_LINE) {
+            moved.a = (int16_t)lroundf(s->a * s_tf.k); /* circle r, ellipse rx, arc r */
+            if (s->t == SH_ELLIPSE) {
+                moved.b = (int16_t)lroundf(s->b * s_tf.k);
+            }
+        }
+        s = &moved;
     }
     f = f > 1 ? 1 : f;
     float g = ease_out(f);
@@ -399,25 +466,30 @@ static void draw_shape(const shape_t *s, float f, int ox, int oy)
         int n = LV_MIN(s->n, 64);
         long sx = 0, sy = 0;
         for (int i = 0; i < n; i++) {
-            sx += s_pp[s->first + i].x;
-            sy += s_pp[s->first + i].y;
+            sx += tfx(s_pp[s->first + i].x);
+            sy += tfy(s_pp[s->first + i].y);
         }
         int cx = n ? (int)(sx / n) : 0, cy = n ? (int)(sy / n) : 0;
         for (int i = 0; i < n; i++) { /* grow from the middle */
-            p[i].x = (int16_t)(ox + cx + (s_pp[s->first + i].x - cx) * g);
-            p[i].y = (int16_t)(oy + cy + (s_pp[s->first + i].y - cy) * g);
+            p[i].x = (int16_t)(ox + cx + (tfx(s_pp[s->first + i].x) - cx) * g);
+            p[i].y = (int16_t)(oy + cy + (tfy(s_pp[s->first + i].y) - cy) * g);
         }
         polygon(p, n, ox + cx, oy + cy, s->fill_on, s->fill, s->line_on, s->line, lw);
         return;
     }
     case SH_LINE: { /* drawn like a pen: as far along as f */
-        const pt_t *p = &s_pp[s->first];
+        pt_t p[64];
+        int n = LV_MIN(s->n, 64);
+        for (int i = 0; i < n; i++) {
+            p[i].x = (int16_t)tfx(s_pp[s->first + i].x);
+            p[i].y = (int16_t)tfy(s_pp[s->first + i].y);
+        }
         float total = 0;
-        for (int i = 1; i < s->n; i++) {
+        for (int i = 1; i < n; i++) {
             total += hypotf((float)(p[i].x - p[i - 1].x), (float)(p[i].y - p[i - 1].y));
         }
         float left = total * f;
-        for (int i = 1; i < s->n && left > 0; i++) {
+        for (int i = 1; i < n && left > 0; i++) {
             float len = hypotf((float)(p[i].x - p[i - 1].x), (float)(p[i].y - p[i - 1].y));
             float k = len > left ? left / len : 1;
             seg(ox + p[i - 1].x, oy + p[i - 1].y, ox + p[i - 1].x + (int)((p[i].x - p[i - 1].x) * k),
@@ -462,6 +534,71 @@ static uint32_t elapsed(void)
     return lv_tick_elaps(s_t0);
 }
 
+/* How part g moves in the current motion frame: sets s_tf for draw_shape. */
+static void part_motion(int g)
+{
+    uint32_t el = s_motion_ms;
+    s_tf.on = false;
+    if (g < 0 || g >= s_nparts || !s_pic_drawn) {
+        return;
+    }
+    const part_t *p = &s_part[g];
+    float t = el / 1000.0f + g * 0.7f; /* the parts do not move in step */
+    s_tf.k = 1;
+    s_tf.dx = s_tf.dy = 0;
+    s_tf.cx = p->x + p->w / 2.0f;
+    s_tf.cy = p->y + p->h / 2.0f;
+    bool still = s_ink_strokes > 0; /* the child is drawing on it: hold still */
+    if (!still && p->anim == ANIM_BOB) {
+        s_tf.dy = (int)lroundf(4 * sinf(t * 4.5f));
+    } else if (!still && p->anim == ANIM_SWAY) {
+        s_tf.dx = (int)lroundf(4 * sinf(t * 3.5f));
+    } else if (!still && p->anim == ANIM_PULSE) {
+        s_tf.k = 1 + 0.06f * sinf(t * 5.2f);
+    }
+    if (g == s_poke) { /* tapped: a jump */
+        uint32_t pt = s_poke_ms;
+        if (pt < 450) {
+            float j = sinf(3.14159f * pt / 450.0f);
+            s_tf.dy -= (int)(12 * j);
+            s_tf.k *= 1 + 0.12f * j;
+        }
+    }
+    s_tf.on = s_tf.k != 1 || s_tf.dx || s_tf.dy;
+}
+
+static void draw_text(int x, int y, int w, const char *text, const lv_font_t *font, uint32_t color, uint32_t bg)
+{
+    int h = lv_font_get_line_height(font) + 8;
+    if (bg) {
+        fill_rect(x, y, w, h, h / 2, bg, 2, C_CARD_LN);
+    }
+    lv_area_t a = {s_ox + x, s_oy + y + 4, s_ox + x + w - 1, s_oy + y + h};
+    if (!visible(a.x1, a.y1, a.x2, a.y2)) {
+        return;
+    }
+    lv_draw_label_dsc_t d;
+    lv_draw_label_dsc_init(&d);
+    d.font = font;
+    d.color = lv_color_hex(color);
+    d.align = LV_TEXT_ALIGN_CENTER;
+    d.text = text;
+    lv_draw_label(s_L, &d, &a);
+}
+
+static void draw_ink(int ox, int oy)
+{
+    for (int k = 0; k < s_ink_strokes; k++) {
+        int a = s_ink_start[k], b = k + 1 < s_ink_strokes ? s_ink_start[k + 1] : s_ink_n;
+        if (b - a == 1) {
+            fill_rect(ox + s_ink[a].x - INK_W / 2, oy + s_ink[a].y - INK_W / 2, INK_W, INK_W, INK_W / 2, s_ink_col[k], 0, 0);
+        }
+        for (int i = a + 1; i < b; i++) {
+            seg(ox + s_ink[i - 1].x, oy + s_ink[i - 1].y, ox + s_ink[i].x, oy + s_ink[i].y, INK_W, s_ink_col[k]);
+        }
+    }
+}
+
 static void draw_paper(lv_event_t *e)
 {
     s_L = lv_event_get_layer(e);
@@ -487,7 +624,21 @@ static void draw_paper(lv_event_t *e)
         int ox = CARD_X + PIC_PAD, oy = CARD_Y + PIC_PAD;
         for (int i = 0; i < s_nsh; i++) {
             int32_t t = (int32_t)el - 300 - i * s_shape_gap;
+            part_motion(s_sh[i].g);
             draw_shape(&s_sh[i], t / (float)SHAPE_MS, ox, oy);
+        }
+        s_tf.on = false;
+        if (s_draw_step && !s_ink_strokes) {
+            draw_text(ox, oy + PIC_S / 2 - 14, PIC_S, "Draw here!", &lv_font_montserrat_24, 0x8a94b8, 0);
+        }
+        draw_ink(ox, oy);
+        if (s_poke >= 0 && s_poke < s_nparts && s_part[s_poke].label[0] && !s_find_step &&
+            s_poke_ms < POKE_MS) { /* the tapped part's name */
+            const part_t *p = &s_part[s_poke];
+            int w = LV_MIN(PIC_S + 2 * PIC_PAD, 24 + 13 * (int)strlen(p->label));
+            int x = LV_MAX(-PIC_PAD, LV_MIN(PIC_S + PIC_PAD - w, p->x + p->w / 2 - w / 2));
+            int y = LV_MIN(PIC_S + PIC_PAD - 34, p->y + p->h - 6);
+            draw_text(ox + x, oy + y, w, p->label, &lv_font_montserrat_20, C_DARK, 0xfff7cc);
         }
         if (s_pic_drawn) { /* twinkling stars around the card */
             int phase = s_twinkle;
@@ -579,9 +730,13 @@ static void tick(lv_timer_t *t)
         s_pic_drawn = true;
         s_twinkle = -1; /* the stars around the card come out now */
     }
+    bool poked = s_poke >= 0 && lv_tick_elaps(s_poke_t0) < POKE_MS + 100;
+    bool moving = s_pic_drawn && ((s_moving && !s_ink_strokes) || poked);
     int phase = (int)(el / 400) % 2;
-    if (s_pic_drawn && phase != s_twinkle) { /* twinkle: redraw only when it changes */
+    if (moving || (s_pic_drawn && phase != s_twinkle)) { /* parts moving, or the stars twinkle */
         s_twinkle = phase;
+        s_motion_ms = el; /* the next frame */
+        s_poke_ms = s_poke >= 0 ? lv_tick_elaps(s_poke_t0) : UINT32_MAX;
         lv_area_t a;
         lv_obj_get_coords(s_paper, &a);
         a.x1 += CARD_X - 10;
@@ -608,12 +763,14 @@ static void tick(lv_timer_t *t)
         lv_obj_invalidate(s_stars);
         busy = true;
     }
-    lv_timer_set_period(s_tick, busy ? FRAME_MS : 100);
+    lv_timer_set_period(s_tick, busy ? FRAME_MS : moving ? MOTION_MS : 100);
 }
 
 static void start_anim(void)
 {
     s_t0 = lv_tick_get();
+    s_motion_ms = 0;
+    s_poke_ms = UINT32_MAX;
     s_pic_drawn = false;
     lv_timer_set_period(s_tick, FRAME_MS);
     lv_timer_reset(s_tick);
@@ -776,7 +933,10 @@ static void set_kind(const char *kind, const char *text)
              {"activity", 0xfde9f3, 0xb0236b, LV_SYMBOL_PLAY " Try it"},
              {"recap", 0xfff6cc, 0x8a6a00, LV_SYMBOL_OK " Remember"},
              {"quiz", 0xefe6ff, 0x6d2fd6, "? Question"},
-             {"done", 0xe2f6ed, 0x0f8a5c, LV_SYMBOL_OK " Well done"}};
+             {"done", 0xe2f6ed, 0x0f8a5c, LV_SYMBOL_OK " Well done"},
+             {"scene", 0xe9edff, 0x3355e0, LV_SYMBOL_IMAGE " Look"},
+             {"find", 0xfde9f3, 0xb0236b, LV_SYMBOL_EYE_OPEN " Find it"},
+             {"draw", 0xfff1d6, 0x9a5b00, LV_SYMBOL_EDIT " Draw it"}};
     size_t i = 1;
     for (size_t j = 0; j < sizeof(K) / sizeof(K[0]); j++) {
         if (kind && !strcmp(kind, K[j].k)) {
@@ -805,6 +965,8 @@ static void parse_picture(const cJSON *pic)
             continue;
         }
         shape_t s = {0};
+        const cJSON *g = cJSON_GetObjectItemCaseSensitive(it, "g");
+        s.g = (int8_t)(cJSON_IsNumber(g) && g->valueint >= 0 && g->valueint < MAX_PARTS ? g->valueint : -1);
         s.t = !strcmp(t, "circle") ? SH_CIRCLE : !strcmp(t, "ellipse") ? SH_ELLIPSE : !strcmp(t, "rect") ? SH_RECT
               : !strcmp(t, "poly") ? SH_POLY : !strcmp(t, "line") ? SH_LINE : !strcmp(t, "arc") ? SH_ARC : 255;
         if (s.t == 255) {
@@ -858,6 +1020,183 @@ static void parse_picture(const cJSON *pic)
         s_sh[s_nsh++] = s;
     }
     s_shape_gap = s_nsh ? LV_MIN(180, 2600 / s_nsh) : 0;
+
+    /* the parts: what can be tapped, and how each one moves */
+    s_nparts = 0;
+    s_moving = false;
+    s_poke = -1;
+    cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(pic, "parts"))
+    {
+        if (s_nparts >= MAX_PARTS) {
+            break;
+        }
+        const cJSON *box = cJSON_GetObjectItemCaseSensitive(it, "box");
+        const char *name = jstr(it, "name");
+        if (!name || cJSON_GetArraySize(box) != 4) {
+            continue;
+        }
+        part_t *pt = &s_part[s_nparts++];
+        memset(pt, 0, sizeof(*pt));
+        snprintf(pt->name, sizeof(pt->name), "%s", name);
+        if (!to_ascii(jstr(it, "label"), pt->label, sizeof(pt->label))) {
+            pt->label[0] = 0; /* the font cannot show it: she says it instead */
+        }
+        pt->x = (int16_t)(cJSON_GetArrayItem(box, 0)->valuedouble * k);
+        pt->y = (int16_t)(cJSON_GetArrayItem(box, 1)->valuedouble * k);
+        pt->w = (int16_t)(cJSON_GetArrayItem(box, 2)->valuedouble * k);
+        pt->h = (int16_t)(cJSON_GetArrayItem(box, 3)->valuedouble * k);
+        const char *anim = jstr(it, "anim");
+        pt->anim = !anim ? ANIM_NONE : !strcmp(anim, "bob") ? ANIM_BOB : !strcmp(anim, "sway") ? ANIM_SWAY
+                   : !strcmp(anim, "pulse") ? ANIM_PULSE : ANIM_NONE;
+        s_moving = s_moving || pt->anim != ANIM_NONE;
+    }
+}
+
+/* A drawing to trace: its colours faded towards the card's white. */
+static uint32_t faint(uint32_t c)
+{
+    uint32_t r = (c >> 16) & 0xff, g = (c >> 8) & 0xff, b = c & 0xff;
+    r += (255 - r) * 4 / 5;
+    g += (255 - g) * 4 / 5;
+    b += (255 - b) * 4 / 5;
+    return (r << 16) | (g << 8) | b;
+}
+
+/* ------------------------------------------------------------------ the child's finger on the picture */
+
+static void ink_clear(void)
+{
+    s_ink_n = 0;
+    s_ink_strokes = 0;
+    s_inking = false;
+}
+
+/* A point of the stroke being drawn (px in the picture box); `fresh` starts a new stroke. */
+static void ink_add(int x, int y, bool fresh)
+{
+    x = LV_MAX(-PIC_PAD, LV_MIN(PIC_S + PIC_PAD, x));
+    y = LV_MAX(-PIC_PAD, LV_MIN(PIC_S + PIC_PAD, y));
+    if (fresh) {
+        if (s_ink_strokes >= INK_STROKES || s_ink_n >= INK_PTS) {
+            s_inking = false; /* full: the rest is not drawn */
+            return;
+        }
+        s_ink_start[s_ink_strokes] = (uint16_t)s_ink_n;
+        s_ink_col[s_ink_strokes++] = s_pen;
+    } else {
+        if (!s_inking || s_ink_n >= INK_PTS) {
+            return;
+        }
+        const pt_t *last = &s_ink[s_ink_n - 1];
+        if (abs(last->x - x) + abs(last->y - y) < 3) {
+            return;
+        }
+    }
+    s_ink[s_ink_n].x = (int16_t)x;
+    s_ink[s_ink_n].y = (int16_t)y;
+    s_ink_n++;
+    s_inking = true;
+    lv_area_t a; /* redraw only around the new piece */
+    lv_obj_get_coords(s_paper, &a);
+    int ox = a.x1 + CARD_X + PIC_PAD, oy = a.y1 + CARD_Y + PIC_PAD;
+    const pt_t *p0 = &s_ink[fresh ? s_ink_n - 1 : s_ink_n - 2];
+    a.x1 = ox + LV_MIN(p0->x, x) - INK_W - 2;
+    a.y1 = oy + LV_MIN(p0->y, y) - INK_W - 2;
+    a.x2 = ox + LV_MAX(p0->x, x) + INK_W + 2;
+    a.y2 = oy + LV_MAX(p0->y, y) + INK_W + 2;
+    lv_obj_invalidate_area(s_paper, &a);
+}
+
+/* The part under a tap (the nearest centre when boxes overlap), -1 for none. */
+static int part_at(int x, int y)
+{
+    int best = -1, best_d = 1 << 30;
+    for (int i = 0; i < s_nparts; i++) {
+        const part_t *p = &s_part[i];
+        if (x < p->x - 6 || x > p->x + p->w + 6 || y < p->y - 6 || y > p->y + p->h + 6) {
+            continue;
+        }
+        int dx = x - (p->x + p->w / 2), dy = y - (p->y + p->h / 2), d = dx * dx + dy * dy;
+        if (d < best_d) {
+            best = i;
+            best_d = d;
+        }
+    }
+    return best;
+}
+
+/* Press on the picture card: a short tap names a part (or answers "find it"); a press that moves draws. */
+static void paper_touch(lv_event_t *e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    lv_indev_t *in = lv_indev_active();
+    if (!in || s_done || s_quiz) {
+        return;
+    }
+    lv_point_t p;
+    lv_indev_get_point(in, &p);
+    lv_area_t c;
+    lv_obj_get_coords(s_paper, &c);
+    int x = p.x - (c.x1 + CARD_X + PIC_PAD), y = p.y - (c.y1 + CARD_Y + PIC_PAD);
+    bool on_card = x >= -PIC_PAD && x <= PIC_S + PIC_PAD && y >= -PIC_PAD && y <= PIC_S + PIC_PAD;
+    if (code == LV_EVENT_PRESSED) {
+        s_pressing = on_card;
+        s_inking = false;
+        s_press.x = x;
+        s_press.y = y;
+        if (on_card && s_draw_step) {
+            ink_add(x, y, true);
+        }
+    } else if (code == LV_EVENT_PRESSING && s_pressing) {
+        if (!s_inking && abs(x - s_press.x) + abs(y - s_press.y) > TAP_SLOP) {
+            ink_add(s_press.x, s_press.y, true); /* it is a drawing, not a tap */
+        }
+        ink_add(x, y, false);
+    } else if ((code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) && s_pressing) {
+        s_pressing = false;
+        if (s_inking || s_draw_step) {
+            s_inking = false;
+            return;
+        }
+        int i = part_at(s_press.x, s_press.y);
+        if (i >= 0) {
+            s_poke = i;
+            s_poke_t0 = lv_tick_get();
+            lv_timer_set_period(s_tick, MOTION_MS);
+            lv_timer_resume(s_tick);
+            if (s_cb.on_tap) {
+                s_cb.on_tap(s_cb.ctx, s_part[i].name);
+            }
+        }
+    }
+}
+
+static const uint32_t PENS[] = {0x1d2b53, 0x16a34a, 0xdc2626, 0xf59e0b, 0x2563eb};
+static lv_obj_t *s_pen_btn[5];
+
+static void pen_clicked(lv_event_t *e)
+{
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    s_pen = PENS[i];
+    for (int k = 0; k < 5; k++) {
+        lv_obj_set_style_border_width(s_pen_btn[k], k == i ? 5 : 2, 0);
+    }
+}
+
+static void ink_clear_clicked(lv_event_t *e)
+{
+    (void)e;
+    ink_clear();
+    s_mark = 0;
+    lv_obj_invalidate(s_paper);
+}
+
+static void ink_done_clicked(lv_event_t *e)
+{
+    (void)e;
+    if (s_cb.on_drawing) {
+        s_cb.on_drawing(s_cb.ctx);
+    }
 }
 
 static void clear_opts(void)
@@ -949,6 +1288,20 @@ void mc_lesson_init(const mc_lesson_callbacks_t *cb)
     if (cb) {
         s_cb = *cb;
     }
+    /* the picture's shapes and the child's ink live in PSRAM (internal RAM is short) */
+    s_sh = heap_caps_calloc(MAX_SHAPES, sizeof(shape_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_pp = heap_caps_calloc(MAX_PTS, sizeof(pt_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_ink = heap_caps_calloc(INK_PTS, sizeof(pt_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_sh || !s_pp || !s_ink) {
+        ESP_LOGE(TAG, "no memory for the lesson board: lessons are spoken only");
+        free(s_sh);
+        free(s_pp);
+        free(s_ink);
+        s_sh = NULL;
+        s_pp = NULL;
+        s_ink = NULL;
+        return;
+    }
     LOCK();
     lv_obj_t *scr = lv_screen_active();
     s_root = lv_obj_create(scr);
@@ -1018,6 +1371,11 @@ void mc_lesson_init(const mc_lesson_callbacks_t *cb)
     lv_obj_set_style_clip_corner(s_paper, false, 0);
     lv_obj_remove_flag(s_paper, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(s_paper, draw_paper, LV_EVENT_DRAW_MAIN_END, NULL);
+    lv_obj_add_flag(s_paper, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_paper, paper_touch, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(s_paper, paper_touch, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(s_paper, paper_touch, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(s_paper, paper_touch, LV_EVENT_PRESS_LOST, NULL);
 
     /* the words: kind of step, title, (stars), lines, answers */
     s_text = lv_obj_create(s_paper);
@@ -1100,6 +1458,10 @@ void mc_lesson_show(const cJSON *m)
     s_done = kind && !strcmp(kind, "done");
     s_quiz = false;
     s_mark = 0;
+    s_find_step = cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(m, "find"));
+    const cJSON *draw = cJSON_GetObjectItemCaseSensitive(m, "draw");
+    s_draw_step = cJSON_IsObject(draw);
+    ink_clear();
     const cJSON *auto_next = cJSON_GetObjectItemCaseSensitive(m, "auto_next");
     s_auto = cJSON_IsTrue(auto_next);
     const char *lang = jstr(m, "language");
@@ -1177,9 +1539,39 @@ void mc_lesson_show(const cJSON *m)
     }
     enable(s_back, s_step > 1 && !s_done);
     enable(s_again, !s_done);
-    lv_label_set_text(s_hint, s_done ? "" : "Tap my face to ask a question");
 
-    parse_picture(cJSON_GetObjectItemCaseSensitive(m, "picture"));
+    if (s_draw_step) { /* "draw it": pens, Clear and Done; her drawing faint on the card to trace */
+        for (int i = 0; i < 5; i++) {
+            lv_obj_t *b = lv_button_create(s_opts);
+            lv_obj_set_size(b, 54, 54);
+            lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_color(b, lv_color_hex(PENS[i]), 0);
+            lv_obj_set_style_border_color(b, lv_color_hex(0xffffff), 0);
+            lv_obj_set_style_border_width(b, i == 0 ? 5 : 2, 0);
+            lv_obj_set_style_shadow_width(b, 6, 0);
+            lv_obj_add_event_cb(b, pen_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+            s_pen_btn[i] = b;
+        }
+        s_pen = PENS[0];
+        button(s_opts, LV_SYMBOL_TRASH " Clear", 150, 56, C_CARD, C_DARK, ink_clear_clicked, NULL, NULL);
+        button(s_opts, LV_SYMBOL_OK " Done", 150, 56, C_GOOD, 0xffffff, ink_done_clicked, NULL, NULL);
+        show(s_opts, true);
+    }
+    lv_label_set_text(s_hint, s_done ? "" : s_draw_step ? "Draw with your finger, then tap Done"
+                              : s_find_step ? "Tap the right picture" : "Tap the picture, or my face to ask");
+
+    if (s_draw_step) {
+        parse_picture(cJSON_GetObjectItemCaseSensitive(draw, "picture"));
+        for (int i = 0; i < s_nsh; i++) {
+            s_sh[i].fill = faint(s_sh[i].fill);
+            s_sh[i].line = faint(s_sh[i].line);
+            s_sh[i].g = -1;
+        }
+        s_nparts = 0;
+        s_moving = false;
+    } else {
+        parse_picture(cJSON_GetObjectItemCaseSensitive(m, "picture"));
+    }
     open_board();
     start_anim();
     UNLOCK();
@@ -1195,6 +1587,8 @@ void mc_lesson_quiz(const char *question, const char *const *options, int count)
     s_done = false;
     s_confetti = false;
     s_mark = 0;
+    s_find_step = s_draw_step = false;
+    ink_clear();
     set_kind("quiz", "? Question");
     set_dots(s_total, s_total, true);
     char buf[300];
@@ -1265,6 +1659,62 @@ void mc_lesson_mark(bool correct)
     UNLOCK();
 }
 
+void mc_lesson_teach_mark(const cJSON *m)
+{
+    if (!s_root || !s_open || s_quiz) {
+        return;
+    }
+    LOCK();
+    const cJSON *st = cJSON_GetObjectItemCaseSensitive(m, "step");
+    if (!cJSON_IsNumber(st) || st->valueint == s_step) {
+        bool correct = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(m, "correct"));
+        s_mark = correct ? 1 : 2;
+        s_mark_t0 = lv_tick_get();
+        s_auto = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(m, "auto_next"));
+        const char *part = jstr(m, "part");
+        for (int i = 0; part && i < s_nparts; i++) {
+            if (!strcmp(s_part[i].name, part) && (correct || s_auto)) { /* the right one jumps */
+                s_poke = i;
+                s_poke_t0 = lv_tick_get();
+            }
+        }
+        lv_timer_set_period(s_tick, FRAME_MS);
+        lv_timer_resume(s_tick);
+        lv_obj_invalidate(s_paper);
+    }
+    UNLOCK();
+}
+
+cJSON *mc_lesson_drawing(void)
+{
+    cJSON *arr = cJSON_CreateArray();
+    if (!s_root || !arr) {
+        return arr;
+    }
+    LOCK();
+    for (int k = 0; k < s_ink_strokes; k++) {
+        int a = s_ink_start[k], b = k + 1 < s_ink_strokes ? s_ink_start[k + 1] : s_ink_n;
+        cJSON *o = cJSON_CreateObject();
+        cJSON *pts = cJSON_CreateArray();
+        for (int i = a; i < b; i++) { /* px -> the picture's 100 x 100 box */
+            cJSON_AddItemToArray(pts, cJSON_CreateNumber(LV_MAX(0, LV_MIN(100, s_ink[i].x * 100 / PIC_S))));
+            cJSON_AddItemToArray(pts, cJSON_CreateNumber(LV_MAX(0, LV_MIN(100, s_ink[i].y * 100 / PIC_S))));
+        }
+        char col[8];
+        snprintf(col, sizeof(col), "#%06lx", (unsigned long)(s_ink_col[k] & 0xffffff));
+        cJSON_AddItemToObject(o, "pts", pts);
+        cJSON_AddStringToObject(o, "color", col);
+        cJSON_AddItemToArray(arr, o);
+    }
+    UNLOCK();
+    return arr;
+}
+
+bool mc_lesson_draw_step(void)
+{
+    return s_open && s_draw_step;
+}
+
 void mc_lesson_close(void)
 {
     if (!s_root) {
@@ -1275,7 +1725,9 @@ void mc_lesson_close(void)
         s_open = false;
         s_step = 0;
         s_done = s_quiz = s_confetti = false;
+        s_find_step = s_draw_step = false;
         s_mark = 0;
+        ink_clear();
         lv_timer_pause(s_tick);
         lv_obj_clean(s_words);
         clear_opts();

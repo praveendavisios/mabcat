@@ -17,6 +17,9 @@
  *   lmark 1|0      answer_evaluation: tick or cross
  *   lclose         teach_close
  *   lstate         the lesson board's state
+ *   lstroke FILE   a finger stroke list [[[x, y], ...], ...] in screen pixels (drawing on the lesson picture)
+ *   ltmark FILE    teach_mark: a "find it" tap or a drawing marked
+ *   ldrawing FILE  write the child's lesson drawing (mc_lesson_drawing) as JSON
  *
  * Every command answers one line "OK ..." (or "ERR ..."); callbacks print "EVENT ..." lines first.
  */
@@ -97,6 +100,18 @@ static void on_lesson_action(void *ctx, mc_lesson_action_t a)
     printf("EVENT lesson_%s\n", names[a]);
 }
 
+static void on_lesson_tap(void *ctx, const char *part)
+{
+    (void)ctx;
+    printf("EVENT lesson_tap %s\n", part);
+}
+
+static void on_lesson_drawing(void *ctx)
+{
+    (void)ctx;
+    printf("EVENT lesson_drawing\n");
+}
+
 static void on_lesson_option(void *ctx, int i)
 {
     (void)ctx;
@@ -139,7 +154,7 @@ static int shot(const char *path, const uint16_t *fb)
 }
 
 /* A child's finger: about 2 px per ms, one touch reading every 10 ms like the robot. */
-static void stroke(const cJSON *strokes)
+static void stroke(const cJSON *strokes, int32_t y_off)
 {
     const cJSON *s;
     cJSON_ArrayForEach(s, strokes)
@@ -149,7 +164,7 @@ static void stroke(const cJSON *strokes)
         cJSON_ArrayForEach(p, s)
         {
             int32_t x = (int32_t)cJSON_GetArrayItem(p, 0)->valuedouble;
-            int32_t y = (int32_t)cJSON_GetArrayItem(p, 1)->valuedouble + 100;
+            int32_t y = (int32_t)cJSON_GetArrayItem(p, 1)->valuedouble + y_off;
             if (first) {
                 s_px = x;
                 s_py = y;
@@ -195,7 +210,8 @@ int main(void)
     const mc_board_callbacks_t cb = {
         .on_submit = on_submit, .on_confirm = on_confirm, .on_close = on_close, .on_face_tap = on_face};
     mc_board_init(&cb);
-    const mc_lesson_callbacks_t lcb = {.on_action = on_lesson_action, .on_option = on_lesson_option, .on_face_tap = on_face};
+    const mc_lesson_callbacks_t lcb = {.on_action = on_lesson_action, .on_option = on_lesson_option, .on_face_tap = on_face,
+                                       .on_tap = on_lesson_tap, .on_drawing = on_lesson_drawing};
     mc_lesson_init(&lcb);
     run(100);
     printf("OK ready\n");
@@ -210,7 +226,7 @@ int main(void)
         cJSON *j = NULL;
         if (!strcmp(cmd, "show") || !strcmp(cmd, "result") || !strcmp(cmd, "hint") ||
             (!strcmp(cmd, "close") && strcmp(arg, "-")) || !strcmp(cmd, "stroke") || !strcmp(cmd, "lesson") ||
-            !strcmp(cmd, "lquiz")) {
+            !strcmp(cmd, "lquiz") || !strcmp(cmd, "lstroke") || !strcmp(cmd, "ltmark")) {
             j = load(arg);
             if (!j) {
                 printf("ERR cannot read %s\n", arg);
@@ -230,7 +246,7 @@ int main(void)
             mc_board_close(j);
             printf("OK\n");
         } else if (!strcmp(cmd, "stroke")) {
-            stroke(j);
+            stroke(j, 100);
             printf("OK\n");
         } else if (!strcmp(cmd, "tap")) {
             int x = 0, y = 0;
@@ -256,16 +272,27 @@ int main(void)
             printf(shot(arg, s_fb) ? "ERR\n" : "OK\n");
         } else if (!strcmp(cmd, "check")) {
             /* what partial redraws left on screen must equal a full redraw */
+            lv_refr_now(NULL); /* first what is waiting to be drawn (a frame asked for since the last refresh) */
             uint16_t *before = malloc(W * H * 2);
             memcpy(before, s_fb, W * H * 2);
             lv_obj_invalidate(lv_screen_active());
             lv_refr_now(NULL);
-            int diff = 0;
+            int diff = 0, x1 = W, y1 = H, x2 = -1, y2 = -1;
             for (int i = 0; i < W * H; i++) {
-                diff += before[i] != s_fb[i];
+                if (before[i] != s_fb[i]) {
+                    diff++;
+                    x1 = LV_MIN(x1, i % W);
+                    x2 = LV_MAX(x2, i % W);
+                    y1 = LV_MIN(y1, i / W);
+                    y2 = LV_MAX(y2, i / W);
+                }
             }
             free(before);
-            printf("OK diff=%d\n", diff);
+            if (diff) {
+                printf("OK diff=%d at=%d,%d-%d,%d\n", diff, x1, y1, x2, y2);
+            } else {
+                printf("OK diff=0\n");
+            }
         } else if (!strcmp(cmd, "level")) {
             mc_board_set_level(atoi(arg));
             run(40);
@@ -295,6 +322,22 @@ int main(void)
         } else if (!strcmp(cmd, "lmark")) {
             mc_lesson_mark(atoi(arg) != 0);
             printf("OK\n");
+        } else if (!strcmp(cmd, "lstroke")) {
+            stroke(j, 0);
+            printf("OK\n");
+        } else if (!strcmp(cmd, "ltmark")) {
+            mc_lesson_teach_mark(j);
+            printf("OK auto=%d\n", mc_lesson_auto_next());
+        } else if (!strcmp(cmd, "ldrawing")) {
+            cJSON *d = mc_lesson_drawing();
+            char *txt = cJSON_PrintUnformatted(d);
+            FILE *f = fopen(arg, "wb");
+            fputs(txt ? txt : "[]", f);
+            fclose(f);
+            printf("OK strokes=%d bytes=%zu draw=%d\n", cJSON_GetArraySize(d), txt ? strlen(txt) : 0,
+                   mc_lesson_draw_step());
+            free(txt);
+            cJSON_Delete(d);
         } else if (!strcmp(cmd, "lclose")) {
             mc_lesson_close();
             run(40);
