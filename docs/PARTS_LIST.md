@@ -27,13 +27,13 @@ it needs no SD card.
 | # | Part | Qty | What to look for | About |
 |---|---|---|---|---|
 | 1 | Waveshare ESP32-S3-Touch-LCD-4.3C | 1 (have) | Optional spare. The "-BOX" version comes with a case and a battery | ₹3,500–4,500 |
-| 2 | Speaker | 1–2 | **8 Ω, 2–3 W, enclosed (box/cavity) speaker, 28–40 mm**, with an **MX1.25 2-pin** plug. A boxed speaker distorts less. A distorted speaker makes the echo canceller misfire (the "she hears herself" problem), so don't buy the cheapest bare cone | ₹150–400 |
-| 3 | Battery | 1 | 3.7 V single-cell LiPo, **with a protection circuit**, 2000–3000 mAh (e.g. 103450 or 104050 size), **MX1.25 2-pin** plug. The board charges at about 580 mA, so 2000 mAh takes about 4 h | ₹300–600 |
+| 2 | Speaker: **2030 Cavity Speaker Type B**, 8 Ω 2 W | 1 (+1 spare) | **Type B = 2-pin** 1.25 mm plug (PH1.25 / MX1.25), **not** the 4-pin type. A boxed (cavity) speaker distorts less than a bare cone. A distorted speaker makes the echo canceller misfire (the "she hears herself" problem) | ₹150–400 |
+| 3 | Battery: 3.7 V **2000 mAh LiPo, 523450** (5.2 × 34 × 50 mm) | 1 (+1 spare) | Listing must mention a **protection circuit (PCM)**. Thin enough for the case. The board charges at about 580 mA, so a full charge takes about 4 h | ₹300–600 |
 | 4 | Camera board: Seeed XIAO ESP32S3 **Sense** | 1 | Must be the **Sense** version (camera + mic expansion board). The plain XIAO ESP32S3 has no camera | ₹1,150–1,500 |
 | 5 | Small stick-on heatsink for the XIAO | 1 | About 10 × 10 mm. The XIAO gets warm while the camera is on | ₹30–80 |
 | 6 | Privacy cover for the camera | 1 | A sliding lens cover, or print one into the case. The child or parent can always see and close it | ₹50 / printed |
 | 7 | Power switch | 1 | Small slide or rocker switch, wired into the battery's + lead | ₹20–50 |
-| 8 | MX1.25 2-pin cables | 1 pack | Pre-crimped pigtails, for the speaker and battery if their plugs don't match | ₹100–200 |
+| 8 | 2-pin 1.25 mm female connector with wire | 4 | For the battery (and speaker) if their plugs don't fit the board, plus heat-shrink tubing (2–3 mm, 1 small pack) to cover the joints | ₹100–200 |
 | 9 | USB-C data cable | 2 | Data, not charge-only: one for the main board, one for the XIAO | ₹150–300 each |
 | 10 | 5 V 2 A USB-C charger | 1 | For charging the robot | ₹300–500 |
 | 11 | Screws, standoffs | 1 kit | M2 and M2.5 nylon or brass standoff kit | ₹200–400 |
