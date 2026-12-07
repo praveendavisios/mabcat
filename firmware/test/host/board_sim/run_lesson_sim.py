@@ -426,6 +426,25 @@ def main():
     g_img = shot("worksheet_guided")
     redraw_ok("help: finish it together (the rough sheet stays to look at)")
     check(cream(g_img) > 0.55, "the example stays on the card while the child finishes their own sum")
+    # "I don't know": the child's own sum worked out together, one small step at a time (kind "walk")
+    w = rough.walk("add", 7, 5, "en")
+    s1 = w["steps"][0]
+    sim.send("lqhelp", {"type": "quiz_help", "kind": "walk", "title": phrases.text("en", "help_walk"), "highlight": [],
+                        "lines": s1["lines"], "ask": s1["q"], "your_turn": s1["turn"], "walk": True, "new_from": 0})
+    sim.cmd("run 4000")
+    w1 = shot("worksheet_walk_1")
+    redraw_ok("help: step by step on the paper (walk)")
+    check(cream(w1) > 0.55, "the step-by-step paper covers the picture card")
+    s2 = w["steps"][1]
+    sim.send("lqhelp", {"type": "quiz_help", "kind": "walk", "title": phrases.text("en", "help_walk"), "highlight": [],
+                        "lines": s2["lines"], "ask": s2["q"], "your_turn": s2["turn"], "walk": True, "new_from": 1})
+    sim.cmd("run 150")
+    w2a = shot("worksheet_walk_2_start")
+    same = (np.abs(card(w2a)[: card(w2a).shape[0] // 4] - card(w1)[: card(w1).shape[0] // 4]).sum(axis=2) > 60).mean()
+    check(same < 0.02, f"the line already written stays still on the next step ({same:.3f} of its rows changed)")
+    sim.cmd("run 3000")
+    w2 = shot("worksheet_walk_2")
+    check(inked(w2) >= inked(w1) - 0.002, f"the next small step is written ({inked(w1):.3f} -> {inked(w2):.3f} ink)")
     explain = steps[1]
     epic = scenes.for_step(explain, "en")
     sim.send("lqhelp", {"type": "quiz_help", "kind": "explain", "title": "Let's learn it again",

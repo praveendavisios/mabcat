@@ -134,13 +134,22 @@ and names today's lesson. "Yes" or "lesson" starts it; "worksheet" (or "practice
 language) puts a purple **Worksheet** card on the board and asks up to 8 questions from the curriculum on the
 last lesson the child learned. Every question has a moving picture (a tap only makes a part jump — no name,
 it could give the answer away). When the child gets one wrong or says "I don't know", she does not tell the
-answer; she helps step by step under the question: a **hint** ("Take your time"), then her **rough sheet** over
-the picture card — a small example from the curriculum (a smaller sum from it, or the book's own worked
-example) written line by line, ending "Your turn: 7 + 5 = ?" — then **Let's learn it again** (the lesson's own
-step and its picture, then an easier question), then **Let's finish it together** (the child's own answer with a
-gap: "7: 8, 9, 10, 11, ?"), and only last **Let's solve it together**. "Hmm, let me think" is not a try: Mab
-Cat says "Take your time, I'm listening", and waits longer for a child to finish talking while a question is
-open (server `MABCAT_VAD_THINK_SECS`).
+answer; she helps step by step under the question: a **hint** ("Take your time" — "I don't know" in any of the
+six languages skips it and she teaches straight away), then her **rough sheet** over the picture card — a small
+example from the curriculum (a smaller sum from it, or the book's own worked example) written line by line,
+ending "Your turn: 7 + 5 = ?" — then **Step by step**: the child's *own* question worked out together on the
+paper, one small question at a time ("What comes after 7?", or for words "Sunlight, ___"); each step the child
+says stays written, the next one is added, and at the end they say the whole answer. Then **Let's learn it
+again** (the lesson's own step and its picture), and only last **Let's solve it together**. Questions come only
+from the curriculum (the approved plan, else the book's own questions and answers). "Hmm, let me think" is not
+a try: Mab Cat says "Take your time, I'm listening", and waits longer for a child to finish talking while a
+question is open (server `MABCAT_VAD_THINK_SECS`).
+
+**The board waits for the child.** The lesson board's step timer never moves on while the child is talking or
+Mab Cat is thinking about what they said: after her answer the child gets 3 s more, a step that asks something
+waits 8 s for an answer, and with a slow voice server a step waits up to 45 s for her voice. If the Wi-Fi drops
+in the middle of a lesson or worksheet, the robot connects again and carries on from the same step or question —
+no new greeting or introduction (server `MABCAT_REJOIN_MINUTES`, 10).
 
 **Rough sheet on the maths board.** Stuck on a sum, the child gets the counting dots first ("I don't know"
 skips them), then the rough sheet over the left of the board (a smaller sum from the same curriculum, worked out

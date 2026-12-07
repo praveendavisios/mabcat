@@ -33,7 +33,10 @@ static const char *TAG = "mc_app";
 #define BOARD_CLOSE_WAIT_MS  3000    /* X pressed and the server did not answer: close anyway */
 #define TEACH_AFTER_VOICE_MS 1200    /* lesson board: next step this long after Mab Cat has said one */
 #define TEACH_DONE_MS        3500    /* ...the done screen stays a little longer (teaching every lesson) */
-#define TEACH_VOICE_WAIT_MS  20000   /* go on even if Mab Cat's voice never comes */
+#define TEACH_VOICE_WAIT_MS  45000   /* go on even if Mab Cat's voice never comes (a slow voice server) */
+#define TEACH_ASK_MS         8000    /* ...after a step that asks the child something: time to answer */
+#define TEACH_AFTER_TALK_MS  3000    /* ...after Mab Cat has answered the child */
+#define TEACH_REPLY_MS       30000   /* the child spoke: wait this long at most for Mab Cat's answer */
 #define STANDBY_LISTEN_MS    7000    /* standby: a voice opened the microphone; give up if no words come */
 
 /* ------------------------------------------------------------------ state */
@@ -137,6 +140,7 @@ static int64_t s_board_close_deadline_us; /* waiting for board_close */
 /* lesson board */
 static bool s_teach_wait;              /* go on to the next step once Mab Cat has said this one */
 static uint32_t s_teach_after;         /* ...her voice for it is a TTS stream newer than this one */
+static int64_t s_teach_heard_us;       /* the child spoke during this step (0: not yet) */
 static int64_t s_teach_at_us;          /* when to ask for the next step (0: wait for the voice) */
 static int64_t s_teach_deadline_us;
 
@@ -512,6 +516,7 @@ static void teach_forget(void)
 {
     s_teach_wait = false;
     s_teach_at_us = 0;
+    s_teach_heard_us = 0;
 }
 
 /* A step is on the board: go on by itself after Mab Cat has said it (if the step asks for that). */
@@ -552,12 +557,24 @@ static void teach_tick(int64_t now)
     if (!s_teach_wait) {
         return;
     }
-    bool due = (s_teach_at_us && now >= s_teach_at_us) || (now >= s_teach_deadline_us && !mc_audio_playing());
-    if (!due) {
+    /* The board never moves on before the reply: while the child talks, or Mab Cat thinks about what they
+     * said, the step waits; after her answer they get a moment more. */
+    if ((s_state == ST_LISTENING && s_speech_detected) || s_state == ST_THINKING) {
+        s_teach_at_us = 0;
+        s_teach_heard_us = now;
         return;
     }
-    if (s_state == ST_LISTENING && s_speech_detected) {
-        s_teach_at_us = now + 1000000; /* the child is talking: wait for them */
+    if (s_state == ST_SPEAKING || mc_audio_playing()) {
+        return; /* her voice: the timer starts when it ends (EV_PLAY_FINISHED) */
+    }
+    if (s_teach_heard_us && !s_teach_at_us) {
+        if (now - s_teach_heard_us < (int64_t)TEACH_REPLY_MS * 1000) {
+            return; /* her answer has not come yet (tts_error / no voice set the timer) */
+        }
+        s_teach_at_us = now; /* it never came: go on */
+    }
+    bool due = (s_teach_at_us && now >= s_teach_at_us) || (!s_teach_heard_us && now >= s_teach_deadline_us);
+    if (!due) {
         return;
     }
     teach_forget();
@@ -1381,7 +1398,10 @@ static void app_task(void *arg)
                     board_next_soon(700); /* a moment to look at the tick or the answer */
                 }
                 if (s_teach_wait && ev.u32 > s_teach_after) { /* she has said the step: on to the next */
-                    teach_next_soon(mc_lesson_done_screen() ? TEACH_DONE_MS : TEACH_AFTER_VOICE_MS);
+                    teach_next_soon(mc_lesson_done_screen() ? TEACH_DONE_MS
+                                    : s_expect_answer                ? TEACH_ASK_MS
+                                    : s_teach_heard_us               ? TEACH_AFTER_TALK_MS
+                                                                     : TEACH_AFTER_VOICE_MS);
                 }
                 if (s_state == ST_SPEAKING) {
                     if (listen_after_reply()) {

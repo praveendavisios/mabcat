@@ -931,16 +931,20 @@ static bool rough_text(const char *in, char *out, size_t size, size_t max)
     return out[0] != '\0';
 }
 
-/* Mab Cat works a small example on her rough sheet, line by line, then "Your turn: 7 + 5 = ?". */
-static void rough_show(const char *title, const cJSON *lines, const char *your_turn)
+/* Mab Cat works a small example on her rough sheet, line by line, then "Your turn: 7 + 5 = ?".
+ * walk: the child's own question worked out together; lines before `keep` are already on the sheet. */
+static void rough_show(const char *title, const cJSON *lines, const char *your_turn, bool walk, int keep)
 {
     if (!s_rough) {
         return;
     }
-    char buf[160];
-    lv_label_set_text(s_rough_title, rough_text(title, buf, sizeof(buf), 22) ? buf : "Rough sheet");
-    fade_in(s_rough_title, 100, 250);
-    uint32_t delay = 500;
+    char buf[200];
+    keep = s_rough_on && walk ? keep : 0;
+    lv_label_set_text(s_rough_title, rough_text(title, buf, sizeof(buf), 22) ? buf : walk ? "Step by step" : "Rough sheet");
+    if (!keep) {
+        fade_in(s_rough_title, 100, 250);
+    }
+    uint32_t delay = keep ? 150 : 500;
     int n = 0;
     bool other = false;
     const cJSON *it;
@@ -949,17 +953,23 @@ static void rough_show(const char *title, const cJSON *lines, const char *your_t
         if (n >= ROUGH_LINES || !cJSON_IsString(it)) {
             continue;
         }
-        if (!rough_text(it->valuestring, buf, sizeof(buf), 70)) {
+        if (!rough_text(it->valuestring, buf, sizeof(buf), walk ? 150 : 70)) {
             other = true; /* a book line in Malayalam etc.: Mab Cat reads it out */
             continue;
         }
-        lv_obj_t *l = s_rough_line[n++];
+        lv_obj_t *l = s_rough_line[n];
         bool sum = strlen(buf) <= 22;
         lv_obj_set_style_text_font(l, sum ? &lv_font_montserrat_24 : &lv_font_montserrat_16, 0);
         lv_label_set_text(l, buf);
         show(l, true);
-        fade_in(l, delay, 300);
-        delay += sum ? 900 : 1400; /* one step at a time, as she says it */
+        if (n < keep) { /* already written: stays as it is */
+            lv_anim_delete(l, word_opa);
+            lv_obj_set_style_text_opa(l, LV_OPA_COVER, 0);
+        } else {
+            fade_in(l, delay, 300);
+            delay += sum ? 900 : 1400; /* one step at a time, as she says it */
+        }
+        n++;
     }
     if (!n && other) {
         lv_obj_t *l = s_rough_line[n++];
@@ -976,7 +986,7 @@ static void rough_show(const char *title, const cJSON *lines, const char *your_t
     if (your_turn && rough_text(your_turn, buf, sizeof(buf), 26)) {
         snprintf(turn, sizeof(turn), "Your turn: %s", buf);
     } else {
-        snprintf(turn, sizeof(turn), "Your turn!");
+        snprintf(turn, sizeof(turn), walk ? "Say the whole answer!" : "Your turn!");
     }
     lv_label_set_text(s_rough_turn, turn);
     fade_in(s_rough_turn, delay + 300, 400);
@@ -1814,11 +1824,13 @@ void mc_lesson_quiz_help(const cJSON *m)
     const cJSON *highlight = cJSON_GetObjectItemCaseSensitive(m, "highlight");
     kind = kind ? kind : "";
     bool example = !strcmp(kind, "example"), guided = !strcmp(kind, "guided"), together = !strcmp(kind, "together");
+    bool walk = !strcmp(kind, "walk");
+    const char *ask = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "ask"));
     LOCK();
     char buf[64];
     bool latin = title && to_ascii(title, buf, sizeof(buf)) && buf[0];
     set_kind("quiz", latin ? buf : !strcmp(kind, "hint") ? "Hint" : together ? "Together" : example ? "Rough sheet"
-                                 : guided ? "Finish it" : "Let's learn");
+                                 : walk ? "Step by step" : guided ? "Finish it" : "Let's learn");
     lv_obj_clean(s_words);
     int count = 0;
     uint32_t delay = 300;
@@ -1826,7 +1838,12 @@ void mc_lesson_quiz_help(const cJSON *m)
         char nb[200];
         delay = write_line(note && to_ascii(note, nb, sizeof(nb)) && nb[0] ? note : "Now you try yours. Take your time!",
                            NULL, &lv_font_montserrat_24, delay, false, &count);
-        rough_show(title, lines, your_turn);
+        rough_show(title, lines, your_turn, false, 0);
+    } else if (walk) { /* their own question on the sheet, one small step at a time; here: the small question */
+        char ab[200];
+        delay = write_line(ask && to_ascii(ask, ab, sizeof(ab)) && ab[0] ? ask : "(Mab Cat is asking you)", NULL,
+                           &lv_font_montserrat_24, delay, false, &count);
+        rough_show(title, lines, your_turn, true, (int)jnum(m, "new_from", 0));
     } else {
         bool first = true, shown = false;
         const cJSON *it;
@@ -1848,7 +1865,8 @@ void mc_lesson_quiz_help(const cJSON *m)
     const cJSON *pic = cJSON_GetObjectItemCaseSensitive(m, "picture");
     s_mark = 0;
     lv_label_set_text(s_hint, together ? "Say it with Mab Cat!" : guided ? "Finish it with Mab Cat"
-                              : "Take your time - tell Mab Cat what you think");
+                              : walk ? "Say it - one small step at a time"
+                                     : "Take your time - tell Mab Cat what you think");
     if (cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(pic, "shapes"))) {
         rough_hide();
         ink_clear();
