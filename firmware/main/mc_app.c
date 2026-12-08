@@ -795,7 +795,10 @@ static void handle_msg(const cJSON *m)
         mc_board_reset();
         mc_ui_hide_quiz();
         mc_lesson_show(m);
-        teach_arm();
+        teach_arm(); /* auto_next is false while the step's question waits: nothing moves on by itself */
+        if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(m, "waiting_for_student"))) {
+            mc_ui_set_status("Your turn - answer Mab Cat");
+        }
     } else if (!strcmp(t, "teach_mark")) { /* a "find it" tap or a drawing marked; maybe go on after the praise */
         mc_lesson_teach_mark(m);
         teach_arm();
@@ -804,7 +807,7 @@ static void handle_msg(const cJSON *m)
         s_lesson_paused = false;
         mc_lesson_close();
     } else if (!strcmp(t, "teach_held")) {
-        teach_forget(); /* the lesson waits for the child ("continue", or a tap on the board) */
+        teach_forget(); /* the lesson waits for the child (an answer, "continue", or a tap on the board) */
     } else if (!strcmp(t, "lesson_paused")) {
         teach_forget();
         s_lesson_paused = true;
