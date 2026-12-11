@@ -26,15 +26,15 @@ The camera module is a **separate computer**. The Waveshare board has no camera 
                          ┌──────────────────────────── MabixAI server (PC) ────────────────────────────┐
                          │                                                                              │
   Waveshare 4.3C         │  T1  FastAPI :8000                                                           │
-  (face, voice, touch) ──┼─▶ /ws  role "robot"  ─┐                                                      │
+  (face, voice, touch) ──┼─▶ /ws/mabcat/{robot} ─┐                                                      │
      device token        │                       ├─ session for one child ─▶ teacher.py (decisions)     │
                          │                       │        ▲          ▲                                  │
   HiWonder camera        │                       │        │          └── answers, misconceptions        │
-  (OV3660 eye)        ───┼─▶ /ws  role "camera" ─┘   learning state                                    │
+  (OV3660 eye)        ───┼─▶ /ws/mabcat/camera/ ┘   learning state                                    │
      device token,       │      JPEG frames            (engaged · confused · frustrated · distracted     │
      paired to the robot │           │                  · away · writing · showing notebook)             │
                          │           ▼                        ▲                                         │
-                         │  backend/vision/router ──▶ T4 vision worker :8020 (GPU) ──┘                  │
+                         │  backend/vision/manager ─▶ T4 vision worker :8020 (CPU) ──┘                  │
                          │   (drops frames without     face · landmarks · looking · expression          │
                          │    consent or lesson)       · activity · signs (ISL / ASL) · notebook        │
                          │                                                                              │
@@ -43,11 +43,12 @@ The camera module is a **separate computer**. The Waveshare board has no camera 
 ```
 
 - **Robot connection:** exactly as today.
-- **Camera connection:** to the same `/ws`, with role `camera` and its own device token. It's paired to one robot
-  in the portal, and its frames go to that robot's session.
-- **Vision worker:** a separate GPU service, like the voice service. It keeps frames in memory only and returns
-  labels and numbers, never images.
-- **Teacher:** receives the learning state in its decision context, and logs it in the decision log.
+- **Camera connection:** its own socket `/ws/mabcat/camera/{camera_id}` with its own device token (built; a camera
+  token can never teach). It's paired to one robot in the portal, and its frames go to that robot's session.
+- **Vision worker:** a separate service (MediaPipe on the CPU, 40–55 ms a picture), like the voice service. It
+  keeps frames in memory only and returns labels and numbers, never images.
+- **Teacher:** uses the learning state only to make the help gentler; the decision log records only that it did
+  (`camera_gentler`), never the state.
 - **Signs:** a signed answer enters as `student_answer` with `input:"sign"`, the same path as voice or tap.
 
 ## 3. Hardware: power and placement
@@ -78,7 +79,7 @@ ESP-IDF 5.5 + `esp32-camera`, the same toolchain as `firmware/`.
 | Feature | Detail |
 |---|---|
 | Wi-Fi | joins the home Wi-Fi (STA); set over USB with the same console commands as the robot: `wifi`, `server`, `device`, `config`, `reboot` |
-| Connection | `ws://<server>:8000/ws`, hello with role `camera`, device id and token; reconnects like the robot |
+| Connection | `ws://<server>:8000/ws/mabcat/camera/<camera id>`, first message `auth {token}`; reconnects like the robot |
 | Modes (set by the server) | `off` (default), `presence` (1 fps), `affect` (1 fps), `sign` (10–15 fps), `snapshot` (one photo) |
 | Pictures | JPEG, QVGA 320×240 normally, larger for a notebook snapshot; binary frame kind 3 |
 | Light | the fill light / LED is on whenever frames are being sent: the visible "camera on" sign |
@@ -100,12 +101,12 @@ setting in the server then pulls frames from there.
 
 **At home only:** that network has no password and no token.
 
-## 6. Messages (added to `WEBSOCKET_PROTOCOL.md` when built)
+## 6. Messages (built: aivideo `docs/mabcat/WEBSOCKET_PROTOCOL.md` §10, `docs/mabcat/VISION.md`)
 
 | Direction | Message |
 |---|---|
-| camera → server | `hello {role:"camera", device_id, token}`, `camera_hello {firmware, sensor}`, binary kind 3 JPEG, `snapshot {id}` |
-| server → camera | `camera_mode {mode, fps, width, height}`, `snapshot_request {id}` |
+| camera → server | `auth {token}` (first), `camera_hello {firmware, sensor, reset_reason}`, `camera_status {rssi, temp_c, capture_fail, error}`, `heartbeat`, binary kind 3 JPEG |
+| server → camera | `connected {robot_id}`, `camera_mode {mode, fps, max_width}`, `heartbeat_ack` (snapshot: later) |
 | server → robot (optional, later) | `sign_seen {text}` ("You signed 7 ✔"), `vision_hint {look:{x,y}}` (eyes follow the child) |
 
 The robot firmware ignores the new messages, so the camera needs no change to `firmware/`.
