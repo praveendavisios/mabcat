@@ -84,6 +84,7 @@ typedef struct {
     int16_t a, b, c;     /* circle r | ellipse rx ry | rect w h radius | arc r a0 a1 */
     uint16_t first, n;   /* poly / line points in s_pp */
     int8_t g;            /* the part it belongs to (-1: none, e.g. an arrow) */
+    int32_t at;          /* ms after the picture starts that this shape starts (-1: evenly, one after another) */
 } shape_t;
 
 enum { ANIM_NONE, ANIM_BOB, ANIM_SWAY, ANIM_PULSE };
@@ -138,6 +139,13 @@ static struct {
 static int s_npp;
 static uint32_t s_t0;          /* when the step appeared (lv_tick) */
 static int s_shape_gap;        /* ms between the shapes' starts */
+static int32_t s_last_start;   /* when the last shape starts, ms */
+
+/* when shape i starts drawing: its own "at" (maths scenes pause between stages), else evenly one after another */
+static int32_t shape_start(int i)
+{
+    return s_sh[i].at >= 0 ? s_sh[i].at : (int32_t)i * s_shape_gap;
+}
 static bool s_pic_drawn;
 
 /* the rough sheet: a small worked example from the curriculum, over the picture card */
@@ -638,7 +646,7 @@ static void draw_paper(lv_event_t *e)
     if (pop >= 1) {
         int ox = CARD_X + PIC_PAD, oy = CARD_Y + PIC_PAD;
         for (int i = 0; i < s_nsh; i++) {
-            int32_t t = (int32_t)el - 300 - i * s_shape_gap;
+            int32_t t = (int32_t)el - 300 - shape_start(i);
             part_motion(s_sh[i].g);
             draw_shape(&s_sh[i], t / (float)SHAPE_MS, ox, oy);
         }
@@ -731,7 +739,7 @@ static void tick(lv_timer_t *t)
     }
     uint32_t el = elapsed();
     bool busy = false;
-    int pic_ms = 300 + (s_nsh ? (s_nsh - 1) * s_shape_gap + SHAPE_MS : 0);
+    int pic_ms = 300 + (s_nsh ? s_last_start + SHAPE_MS : 0);
     if (el < (uint32_t)pic_ms + FRAME_MS * 2) { /* the picture is being drawn */
         lv_area_t a;
         lv_obj_get_coords(s_paper, &a);
@@ -1131,6 +1139,8 @@ static void parse_picture(const cJSON *pic)
         shape_t s = {0};
         const cJSON *g = cJSON_GetObjectItemCaseSensitive(it, "g");
         s.g = (int8_t)(cJSON_IsNumber(g) && g->valueint >= 0 && g->valueint < MAX_PARTS ? g->valueint : -1);
+        const cJSON *at = cJSON_GetObjectItemCaseSensitive(it, "at");
+        s.at = cJSON_IsNumber(at) && at->valuedouble >= 0 ? (int32_t)LV_MIN(at->valuedouble, 20000) : -1;
         s.t = !strcmp(t, "circle") ? SH_CIRCLE : !strcmp(t, "ellipse") ? SH_ELLIPSE : !strcmp(t, "rect") ? SH_RECT
               : !strcmp(t, "poly") ? SH_POLY : !strcmp(t, "line") ? SH_LINE : !strcmp(t, "arc") ? SH_ARC : 255;
         if (s.t == 255) {
@@ -1184,6 +1194,10 @@ static void parse_picture(const cJSON *pic)
         s_sh[s_nsh++] = s;
     }
     s_shape_gap = s_nsh ? LV_MIN(180, 2600 / s_nsh) : 0;
+    s_last_start = 0;
+    for (int i = 0; i < s_nsh; i++) {
+        s_last_start = LV_MAX(s_last_start, shape_start(i));
+    }
 
     /* the parts: what can be tapped, and how each one moves */
     s_nparts = 0;
